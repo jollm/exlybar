@@ -2442,6 +2442,56 @@
                       (slothbar-calendar-sunset-rollover summer-after tz)
                       tz))))))
 
+(ert-deftest slothbar-unit-date-format-presets ()
+  "Date scroll actions cycle and wrap format presets per module."
+  (let ((m (slothbar-date-create))
+        (slothbar-date-formats '((first . "ONE")
+                                 (second . "TWO")
+                                 (third . "THREE"))))
+    (should (= 0 (slothbar-date-format-index m)))
+    (slothbar-module-action m :scroll-down nil nil)
+    (should (equal "TWO" (slothbar-module-format m)))
+    (should (= 1 (slothbar-date-format-index m)))
+    (should (slothbar-module-needs-refresh? m))
+    (slothbar-module-action m :scroll-up nil nil)
+    (should (equal "ONE" (slothbar-module-format m)))
+    (slothbar-module-action m :scroll-up nil nil)
+    (should (equal "THREE" (slothbar-module-format m)))
+    (should (= 2 (slothbar-date-format-index m)))
+    (slothbar-module-action m :scroll-down nil nil)
+    (should (equal "ONE" (slothbar-module-format m)))))
+
+(ert-deftest slothbar-unit-date-calendar-preset ()
+  "Calendar presets store a calendar symbol and resolve at format time."
+  (let ((m (slothbar-date-create))
+        (slothbar-date-formats '((plain . "TIME")
+                                 (julian . ("%F" julian)))))
+    (cl-letf (((symbol-function 'display-warning)
+               (lambda (&rest _) (error "unexpected warning"))))
+      (slothbar-module-action m :scroll-down nil nil)
+      (should (eq 'julian (slothbar-date-calendar m)))
+      (should (string-match-p "[0-9]"
+                              (slothbar-date-format-format m)))
+      (slothbar-module-action m :scroll-down nil nil)
+      (should (null (slothbar-date-calendar m)))
+      (should (equal "TIME" (slothbar-date-format-format m))))))
+
+(ert-deftest slothbar-unit-date-invalid-calendar-warning ()
+  "An unknown preset calendar warns while cycling, then falls back silently."
+  (let ((m (slothbar-date-create))
+        (warnings 0)
+        (slothbar-date-formats '((plain . "TIME")
+                                 (bad . ("TIME" no-such-calendar))))
+        (slothbar-date-format-time-string-fn
+         (lambda (&rest _) "fallback")))
+    (cl-letf (((symbol-function 'display-warning)
+               (lambda (&rest _) (cl-incf warnings))))
+      (slothbar-module-action m :scroll-down nil nil)
+      (should (= 1 warnings))
+      (should (eq 'no-such-calendar (slothbar-date-calendar m)))
+      (should (equal "fallback" (slothbar-date-format-format m)))
+      (should (= 1 warnings)))))
+
 (ert-deftest slothbar-unit-date-custom-formatter ()
   "The date module uses its configurable time-string function."
   (let ((slothbar-date-format-time-string-fn
