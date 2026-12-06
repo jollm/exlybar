@@ -2461,6 +2461,12 @@
     (slothbar-module-action m :scroll-down nil nil)
     (should (equal "ONE" (slothbar-module-format m)))))
 
+(ert-deftest slothbar-unit-date-preset-seasonal-marker ()
+  "Every default date preset carries the seasonal zone-color marker."
+  (dolist (entry slothbar-date-formats)
+    (let ((format (if (consp (cdr entry)) (cadr entry) (cdr entry))))
+      (should (string-match-p (regexp-quote "%ζ^;") format)))))
+
 (ert-deftest slothbar-unit-date-calendar-preset ()
   "Calendar presets store a calendar symbol and resolve at format time."
   (let ((m (slothbar-date-create))
