@@ -46,6 +46,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'format-spec)
 (require 'pcase)
 (require 'time-date)
 (require 'solar)
@@ -97,6 +98,26 @@ See `slothbar-color-zone'"
   :type 'string
   :group 'slothbar-date)
 
+(defcustom slothbar-date-format-time-string-fn #'format-time-string
+  "The `format-time-string' function that formats `slothbar-date-format'.
+The default is `format-time-string'.  The function provided should take
+the same arguments as `format-time-string'."
+  :type '(radio
+          (function-item format-time-string)
+          (function-item slothbar-format-bahai-time-string)
+          (function-item slothbar-format-chinese-time-string)
+          (function-item slothbar-format-coptic-time-string)
+          (function-item slothbar-format-ethiopic-time-string)
+          (function-item slothbar-format-french-time-string)
+          (function-item slothbar-format-hebrew-time-string)
+          (function-item slothbar-format-islamic-time-string)
+          (function-item slothbar-format-iso-time-string)
+          (function-item slothbar-format-julian-time-string)
+          (function-item slothbar-format-mayan-time-string)
+          (function-item slothbar-format-persian-time-string)
+          (function :tag "Custom formatter"))
+  :group 'slothbar-date)
+
 (cl-defstruct (slothbar-date
                (:include slothbar-module (name "date") (icon ?)
                          (format (concat "^2^[^f1%i^] ^["
@@ -127,9 +148,10 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
 
 (defun slothbar-date-format-format (m)
   "This is the default format-fn that is applied to module M's format."
-  (format-time-string
+  (apply slothbar-date-format-time-string-fn
    (format-spec (slothbar-module-format m)
-                (slothbar-date--format-fn-spec (slothbar-date--zone-color)) t)))
+                (slothbar-date--format-fn-spec (slothbar-date--zone-color)) t)
+   nil))
 
 (defsubst slothbar-date--format-spec (icon)
   "Build the `format-spec' spec used to generate module text given ICON."
@@ -137,7 +159,8 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
 
 (cl-defmethod slothbar-module-update-status ((m slothbar-date))
   "Poll the wifi status and check whether to update the M's text."
-  (let* ((date (format-time-string (slothbar-module-format m))))
+  (let* ((date (apply slothbar-date-format-time-string-fn
+                      (slothbar-module-format m) nil)))
     (unless (equal date (slothbar-module-text m))
       (setf
        (slothbar-module-format-spec m)
@@ -148,6 +171,1063 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
 (cl-defmethod slothbar-module-init :before ((m slothbar-date))
   "Set the M's icon and update the text."
   (slothbar-module-update-status m))
+
+;;; 1. Calendar registry & modifier engine
+
+(cl-defstruct slothbar-calendar-spec
+  "Definition for a custom calendar backend."
+  name          ; Symbol (e.g., 'french, 'julian, 'bahai)
+  rollover-fn   ; Optional (lambda (time zone) -> adjusted-time)
+  resolve-fn)   ; (lambda (abs-date decoded time zone) -> alist of (CHAR . VAL))
+
+(defvar slothbar-calendar-registry (make-hash-table :test 'eq)
+  "Hash table mapping calendar symbols to `slothbar-calendar-spec' structs.")
+
+(defun slothbar-register-calendar (name &rest args)
+  "Register calendar NAME with keyword ARGS :rollover-fn and :resolve-fn."
+  (puthash name (apply #'make-slothbar-calendar-spec :name name args) slothbar-calendar-registry))
+
+(defun slothbar-calendar-apply-modifiers (val flag width &optional default-pad numeric-p)
+  "Apply strftime-style FLAG (-, _, 0, ^, #) and WIDTH to VAL.
+For negative numbers when NUMERIC-P is non-nil, zero-padding (`0') pads
+the digits to WIDTH inside the minus sign (e.g., -43 with width 4 -> \"-0043\"),
+while space-padding (`_') pads the final signed string to WIDTH."
+  (let* ((neg-p (and numeric-p (numberp val) (< val 0)))
+         (str (if (numberp val) (number-to-string (abs val)) val))
+         (pad-char (cond ((eq flag ?-) nil)
+                         ((eq flag ?_) ?\s)
+                         ((eq flag ?0) ?0)
+                         (t default-pad))))
+    ;; 1. Zero-padding pads digits to WIDTH inside the sign: -0043
+    (when (and (eq pad-char ?0) width (> width (length str)))
+      (setq str (concat (make-string (- width (length str)) ?0) str)))
+    ;; 2. Reattach sign
+    (when neg-p
+      (setq str (concat "-" str)))
+    ;; 3. Space-padding pads the complete string outside the sign
+    (when (and (eq pad-char ?\s) width (> width (length str)))
+      (setq str (concat (make-string (- width (length str)) ?\s) str)))
+    ;; 4. Apply case modifiers
+    (cond ((eq flag ?^) (upcase str))
+          ((eq flag ?#) (if numeric-p str (downcase str)))
+          (t str))))
+
+(defun slothbar-calendar-roman-numeral (n)
+  "Convert positive integer N to a Roman numeral string."
+  (let ((numerals '((1000 . "M") (900 . "CM") (500 . "D") (400 . "CD")
+                    (100 . "C") (90 . "XC") (50 . "L") (40 . "XL")
+                    (10 . "X") (9 . "IX") (5 . "V") (4 . "IV") (1 . "I")))
+        (res ""))
+    (dolist (pair numerals res)
+      (while (>= n (car pair))
+        (setq res (concat res (cdr pair))
+              n (- n (car pair)))))))
+
+;;; 2. Reusable Rollover Helpers (Midnight vs. Sunset)
+
+(defun slothbar-calendar-sunset-rollover (time zone)
+  "Advance TIME by 1 calendar day if time in ZONE is at or after sunset.
+Requires `calendar-latitude' and `calendar-longitude' to be configured."
+  (if (not (and (bound-and-true-p calendar-latitude)
+                (bound-and-true-p calendar-longitude)))
+      time
+    (let* ((decoded (decode-time time zone))
+           (greg-date (list (decoded-time-month decoded)
+                            (decoded-time-day decoded)
+                            (decoded-time-year decoded)))
+           ;; `solar-sunrise-sunset' dynamically binds `date' and `calendar-time-zone'
+           (tz-secs (or (decoded-time-zone decoded) 0))
+           (calendar-time-zone (/ tz-secs 60))
+           (calendar-standard-time-zone-name (or (format-time-string "%Z" time zone) "UTC"))
+           (calendar-daylight-savings-starts nil)
+           (calendar-daylight-savings-ends nil)
+           (solar-info (let ((date greg-date))
+                         (solar-sunrise-sunset date)))
+           (sunset-hours (car (nth 1 solar-info))) ; Local solar time in fractional hours
+           (cur-hours (+ (decoded-time-hour decoded)
+                         (/ (decoded-time-minute decoded) 60.0)
+                         (/ (decoded-time-second decoded) 3600.0))))
+      (if (and sunset-hours (>= cur-hours sunset-hours))
+          (time-add time (seconds-to-time 86400))
+        time))))
+
+;;; 3. Unified calendar formatter
+
+(defun slothbar-format-calendar-time-string (calendar format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using CALENDAR.
+CALENDAR is a symbol registered via `slothbar-register-calendar' (e.g.,
+\='french, \='julian, \='bahai, or \='gregorian).  Unrecognized
+directives fall back to `format-time-string'."
+  (let* ((time (or time (current-time)))
+         (spec (gethash calendar slothbar-calendar-registry)))
+    (cond
+     ((eq calendar 'gregorian)
+      (format-time-string format-string time zone))
+     ((not spec)
+      (error "Unknown calendar: %s" calendar))
+     (t
+      (let* ((eff-time (if-let* ((fn (slothbar-calendar-spec-rollover-fn spec)))
+                           (funcall fn time zone)
+                         time))
+             (decoded (decode-time eff-time zone))
+             (raw-y (decoded-time-year decoded))
+             ;; `decode-time' uses astronomical year 0 for 1 BCE, whereas
+             ;; `calendar-absolute-from-gregorian' has no year 0 (-1 = 1 BCE).
+             (cal-y (if (<= raw-y 0) (1- raw-y) raw-y))
+             (greg-date (list (decoded-time-month decoded)
+                              (decoded-time-day decoded)
+                              cal-y))
+             ;; (greg-date (list (decoded-time-month decoded)
+             ;;                  (decoded-time-day decoded)
+             ;;                  (decoded-time-year decoded)))
+             (abs-date (calendar-absolute-from-gregorian greg-date))
+             ;; Resolver returns an alist of (CHAR . (VAL DEFAULT-PAD NUMERIC-P))
+             (tokens (funcall (slothbar-calendar-spec-resolve-fn spec)
+                              abs-date decoded time zone))
+             (case-fold-search nil)
+             (pre-formatted
+              (replace-regexp-in-string
+               "%\\([-_0^#]?\\)\\([0-9]*\\)\\([a-zA-Z%]\\)"
+               (lambda (match)
+                 (let* ((flag-str (match-string 1 match))
+                        (flag (unless (string-empty-p flag-str) (string-to-char flag-str)))
+                        (width-str (match-string 2 match))
+                        (width (unless (string-empty-p width-str) (string-to-number width-str)))
+                        (dir (string-to-char (match-string 3 match)))
+                        (entry (assq dir tokens)))
+                   (cond
+                    ((eq dir ?%) "%%")
+                    (entry
+                     (let ((val (nth 1 entry))
+                           (def-pad (nth 2 entry))
+                           (num-p (nth 3 entry)))
+                       (if (functionp val)
+                           (funcall val flag width)
+                         (slothbar-calendar-apply-modifiers val flag width def-pad num-p))))
+                    ;; Leave unhandled directives (e.g., %Z, %z) for format-time-string
+                    (t match))))
+               format-string t t)))
+        ;; Note: pass original `time' so %Z, %z, and %s reflect true instant
+        (format-time-string pre-formatted time zone))))))
+
+;;; Bahá'í Calendar (with optional sunset rollover)
+
+(require 'cal-bahai)
+
+(defconst slothbar-bahai-weekdays
+  ["Jamál" "Kamál" "Fiḍál" "'Idál" "Istijlál" "Istiqlál" "Jalál"])
+
+(slothbar-register-calendar
+ 'bahai
+ :rollover-fn #'slothbar-calendar-sunset-rollover
+ :resolve-fn
+ (lambda (abs-date decoded _time _zone)
+   (let* ((b-date (calendar-bahai-from-absolute abs-date))
+          (m (nth 0 b-date)) (d (nth 1 b-date)) (y (nth 2 b-date))
+          (doy (1+ (- abs-date (calendar-bahai-to-absolute (list 1 1 y)))))
+          (mon-full (cond ((= m 19) "Ayyám-i-Há")
+                          ((= m 20) (aref calendar-bahai-month-name-array 18))
+                          (t (aref calendar-bahai-month-name-array (1- m)))))
+          (mon-abbr (if (= m 19) "Ayy" (substring mon-full 0 (min 3 (length mon-full)))))
+          (day-name (if (= m 19) (format "Ayyám-i-Há %d" d)
+                      (aref calendar-bahai-month-name-array (1- d))))
+          (dow (decoded-time-weekday decoded))
+          (wday-full (aref slothbar-bahai-weekdays dow))
+          (wday-num (1+ (mod (1+ dow) 7)))
+          (kull (1+ (/ (1- y) 361)))
+          (vahid (1+ (/ (mod (1- y) 361) 19))))
+     `((?a ,(substring wday-full 0 3) nil nil)
+       (?A ,wday-full nil nil)
+       (?u ,wday-num nil t)
+       (?w ,(1- wday-num) nil t)
+       (?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?E ,day-name nil nil)
+       (?j ,doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?Y ,y ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?V ,vahid ?0 t)
+       (?K ,kull nil t)
+       (?F ,(lambda (f w) (format "%s-%02d-%02d" (slothbar-calendar-apply-modifiers y f (or w 3) ?0 t) m d)))))))
+
+(defun slothbar-format-bahai-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Bahá\='í (Badí\=') calendar.
+
+This is a convenience wrapper around `slothbar-format-calendar-time-string' for
+the `bahai' calendar backend.  Uses `my-calendar-sunset-rollover' to
+advance the date and weekday at local sunset when `calendar-latitude' and
+`calendar-longitude' are set.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Bahá'í-specific directives:
+
+  %A   Full Bahá'í weekday name (Jalál, Jamál, Kamál, Fiḍál, 'Idál, Istijlál,
+       Istiqlál)
+  %a   Abbreviated 3-letter Bahá'í weekday name (Jal, Jam, Kam, Fiḍ, 'Id, Ist)
+  %u   Bahá'í weekday number (1=Jalál/Saturday .. 7=Istiqlál/Friday)
+  %w   Zero-based Bahá'í weekday number (0=Jalál .. 6=Istiqlál)
+  %B   Full Bahá\='í month name (Bahá..\='Alá\=', or Ayyám-i-Há for intercalary
+       days)
+  %b   Abbreviated 3-letter month name (e.g., \"Bah\", \"Ayy\", \"'Al\")
+  %h   Same as %b
+  %m   Bahá'í month number (01..18=Bahá..Mulk, 19=Ayyám-i-Há, 20=\='Alá\=')
+  %d   Zero-padded day of Bahá'í month (01..19, or 01..05 in Ayyám-i-Há)
+  %e   Space-padded day of Bahá'í month ( 1..19)
+  %E   Bahá'í attribute name for the day of month (or \"Ayyám-i-Há N\")
+  %j   Day of the Bahá'í year counting from Naw-Rúz (001..366)
+  %Y   Year of the Bahá'í Era (B.E., 1 = 1844 CE)
+  %y   Two-digit year within century (00..99)
+  %V   Váḥid 19-year cycle number (01..19)
+  %K   Kull-i-Shay' 361-year cycle number (e.g., \"1\")
+  %F   ISO-style numeric Bahá'í date (YYY-MM-DD)
+
+Any unrecognized directives (such as %H, %M, %S, %T, %Z, or %z) fall back
+to `format-time-string' using the unshifted civil timestamp."
+  (slothbar-format-calendar-time-string 'bahai format-string time zone))
+
+;;; Chinese calendar
+
+(require 'cal-china)
+
+(defconst slothbar-chinese-zodiac-animals
+  ["Rat" "Ox" "Tiger" "Rabbit" "Dragon" "Snake"
+   "Horse" "Goat" "Monkey" "Rooster" "Dog" "Pig"]
+  "The 12 Earthly Branch zodiac animals, indexed 0..11.")
+
+(defconst slothbar-chinese-elements
+  ["Wood" "Fire" "Earth" "Metal" "Water"]
+  "The 5 Heavenly Stem elements (paired every 2 years), indexed 0..4.")
+
+(defconst slothbar-chinese-day-names
+  ["初一" "初二" "初三" "初四" "初五" "初六" "初七" "初八" "初九" "初十"
+   "十一" "十二" "十三" "十四" "十五" "十六" "十七" "十八" "十九" "二十"
+   "廿一" "廿二" "廿三" "廿四" "廿五" "廿六" "廿七" "廿八" "廿九" "三十"]
+  "Traditional Chinese lunar day names (1..30).")
+
+(defconst slothbar-chinese-month-names
+  ["正月" "二月" "三月" "四月" "五月" "六月"
+   "七月" "八月" "九月" "十月" "冬月" "臘月"]
+  "Traditional Chinese lunar month names (1..12).")
+
+(slothbar-register-calendar
+ 'chinese
+ :resolve-fn
+ (lambda (abs-date _decoded _time _zone)
+   (let* ((c-date (calendar-chinese-from-absolute abs-date))
+          (cycle (nth 0 c-date))     ; 60-year cycle number (e.g., 78)
+          (c-year (nth 1 c-date))    ; Year within cycle (1..60)
+          (raw-month (nth 2 c-date)) ; Integer 1..12, or float (e.g., 6.5) for leap month
+          (c-day (nth 3 c-date))     ; Lunar day (1..30)
+          ;; Leap month detection
+          (leap-p (floatp raw-month))
+          (m-num (floor raw-month))
+          ;; Day of Chinese lunar year (%j)
+          (c-year-start (calendar-chinese-to-absolute (list cycle c-year 1 1)))
+          (c-doy (1+ (- abs-date c-year-start)))
+          ;; Sexagesimal Stem-Branch name (e.g., "Bing-Wu")
+          (stem-branch (calendar-chinese-sexagesimal-name c-year))
+          ;; Zodiac Animal & Element (derived from 1..60 cycle year)
+          (animal (aref slothbar-chinese-zodiac-animals (mod (1- c-year) 12)))
+          (element (aref slothbar-chinese-elements (/ (mod (1- c-year) 10) 2)))
+          ;; Chinese traditional month & day strings
+          (hanzi-month (concat (if leap-p "閏" "")
+                               (aref slothbar-chinese-month-names (1- m-num))))
+          (hanzi-day (aref slothbar-chinese-day-names (1- c-day)))
+          ;; English-style month string (e.g., "Month 10" or "Leap Month 6")
+          (eng-month (format "%sMonth %d" (if leap-p "Leap " "") m-num))
+          (eng-month-abbr (format "%sM%d" (if leap-p "L" "") m-num))
+          ;; Continuous Huangdi (Yellow Emperor) year number (1 = 2697 BCE)
+          (huangdi-year (+ (* (1- cycle) 60) c-year 60)))
+     `((?C ,cycle nil t)
+       (?y ,c-year ?0 t)
+       (?Y ,huangdi-year ?0 t)
+       (?N ,stem-branch nil nil)
+       (?Z ,animal nil nil)
+       (?E ,element nil nil)
+       (?m ,m-num ?0 t)
+       (?L ,(if leap-p "Leap" "") nil nil)
+       (?b ,eng-month-abbr nil nil)
+       (?h ,hanzi-month nil nil)
+       (?B ,eng-month nil nil)
+       (?d ,c-day ?0 t)
+       (?e ,c-day ?\s t)
+       (?D ,hanzi-day nil nil)
+       (?j ,c-doy ?0 t)
+       (?F ,(lambda (f w)
+              (format "%s-%02d%s-%02d"
+                      (slothbar-calendar-apply-modifiers huangdi-year f (or w 4) ?0 t)
+                      m-num
+                      (if leap-p "L" "")
+                      c-day)))))))
+
+(defun slothbar-format-chinese-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Chinese lunisolar calendar.
+
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `chinese' calendar
+backend.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Chinese-specific directives:
+
+  %C   60-year sexagesimal cycle number (counting from 2637 BCE)
+  %y   Year within the current 60-year cycle (01..60)
+  %Y   Continuous Yellow Emperor (Huángdì) epoch year (1 = 2697 BCE)
+  %N   Heavenly Stem–Earthly Branch name (e.g., \"Bing-Wu\")
+  %E   Five Elements (Wǔxíng) name (Wood, Fire, Earth, Metal, Water)
+  %Z   Zodiac animal name (Rat, Ox, Tiger, ..., Pig)
+  %m   Lunar month number (01..12)
+  %L   Leap month indicator (\"Leap\" during intercalary months, else \"\")
+  %B   English lunar month label (e.g., \"Month 10\", \"Leap Month 6\")
+  %b   Abbreviated English lunar month label (e.g., \"M10\", \"LM6\")
+  %h   Traditional Chinese month name (e.g., \"正月\", \"閏六月\")
+  %d   Zero-padded lunar day of month (01..30)
+  %e   Space-padded lunar day of month ( 1..30)
+  %D   Traditional Chinese lunar day name (e.g., \"初一\", \"廿八\")
+  %j   Day of the Chinese lunar year (001..385)
+  %F   ISO-style numeric date (YYYY-MM-DD, or YYYY-MML-DD on leap months)
+
+Any unrecognized directives (such as %A, %H, %M, %S, %T, or %z) fall back
+to `format-time-string'."
+  (slothbar-format-calendar-time-string 'chinese format-string time zone))
+
+;;; Coptic calendar
+
+(require 'cal-coptic)
+
+(defconst slothbar-coptic-weekdays
+  ["Tkyriaka" "Pesnau" "Pshoment" "Peftoou" "Ptiou" "Psoou" "Psabbaton"]
+  "Coptic names for the 7 days of the week, indexed 0=Sunday .. 6=Saturday.")
+
+(slothbar-register-calendar
+ 'coptic
+ :resolve-fn
+ (lambda (abs-date decoded _time _zone)
+   (let* ((cop-date (calendar-coptic-from-absolute abs-date))
+          (m (nth 0 cop-date)) ; 1..13 (13 = Pi Kogi Enavot / Epagomenal days)
+          (d (nth 1 cop-date)) ; 1..30 (or 1..6 for month 13)
+          (y (nth 2 cop-date)) ; Era of Martyrs (A.M., 1 = 284 CE)
+          ;; Day of Coptic year (%j): 12 * 30 + epagomenal days
+          (doy (+ (* (1- m) 30) d))
+          ;; Month names from `calendar-coptic-month-name-array' (13 entries)
+          (mon-full (aref calendar-coptic-month-name-array (1- m)))
+          (mon-abbr (if (= m 13)
+                        "Epag"
+                      (substring mon-full 0 (min 4 (length mon-full)))))
+          ;; Coptic weekday names (0=Sunday .. 6=Saturday)
+          (dow (decoded-time-weekday decoded))
+          (wday-full (aref slothbar-coptic-weekdays dow))
+          (wday-abbr (substring wday-full 0 3)))
+     `((?a ,wday-abbr nil nil)
+       (?A ,wday-full nil nil)
+       (?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?j ,doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?Y ,y ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?C ,(floor y 100) ?0 t)
+       (?F ,(lambda (f w)
+              (format "%s-%02d-%02d"
+                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
+                      m d)))
+       (?D ,(format "%02d/%02d/%02d" m d (mod (abs y) 100)) nil nil)
+       (?x ,(format "%02d/%02d/%04d" m d y) nil nil)))))
+
+(defun slothbar-format-coptic-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Coptic calendar.
+
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `coptic' calendar
+backend.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Coptic-specific directives:
+
+  %A   Full Coptic weekday name (Tkyriaka, Pesnau, ..., Psabbaton)
+  %a   Abbreviated 3-letter Coptic weekday name (Tky, Pes, ..., Psa)
+  %B   Full Coptic month name (Tut through Pi Kogi Enavot)
+  %b   Abbreviated Coptic month name (4 letters, or \"Epag\" for month 13)
+  %h   Same as %b
+  %m   Coptic month number (01..13; 13 is Pi Kogi Enavot)
+  %d   Zero-padded day of Coptic month (01..30, or 01..06 in month 13)
+  %e   Space-padded day of Coptic month ( 1..30)
+  %j   Day of the Coptic year (001..366)
+  %Y   Year in the Era of Martyrs (Anno Martyrum, 1 = 284 CE)
+  %y   Two-digit year within century (00..99)
+  %C   Century number (year / 100)
+  %F   ISO-style numeric Coptic date (YYYY-MM-DD)
+  %D   Slash-delimited Coptic date (MM/DD/YY)
+  %x   Slash-delimited Coptic date with 4-digit year (MM/DD/YYYY)
+
+Any unrecognized directives (such as %u, %w, %H, %M, %S, %T, %Z, or %z)
+fall back to `format-time-string'."
+  (slothbar-format-calendar-time-string 'coptic format-string time zone))
+
+;;; Ethiopic Calendar
+
+(defconst slothbar-ethiopic-weekdays
+  ["Ehud" "Segno" "Maksegno" "Rob" "Hamus" "Arb" "Kidame"]
+  "Amharic/Ethiopic names for the 7 days of the week.
+Indexed 0=Sunday .. 6=Saturday.")
+
+(slothbar-register-calendar
+ 'ethiopic
+ :resolve-fn
+ (lambda (abs-date decoded _time _zone)
+   (let* ((eth-date (calendar-ethiopic-from-absolute abs-date))
+          (m (nth 0 eth-date)) ; 1..13 (13 = Pagumen)
+          (d (nth 1 eth-date)) ; 1..30 (or 1..6 for month 13)
+          (y (nth 2 eth-date)) ; Ethiopian Era year (1 = 8 CE)
+          ;; Day of Ethiopic year (%j): 12 * 30 + Pagumen days
+          (doy (+ (* (1- m) 30) d))
+          ;; Month names from `calendar-ethiopic-month-name-array' (13 entries)
+          (mon-full (aref calendar-ethiopic-month-name-array (1- m)))
+          (mon-abbr (substring mon-full 0 (min 4 (length mon-full))))
+          ;; Ethiopic weekday names (0=Sunday .. 6=Saturday)
+          (dow (decoded-time-weekday decoded))
+          (wday-full (aref slothbar-ethiopic-weekdays dow))
+          (wday-abbr (substring wday-full 0 3)))
+     `((?a ,wday-abbr nil nil)
+       (?A ,wday-full nil nil)
+       (?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?j ,doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?Y ,y ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?C ,(floor y 100) ?0 t)
+       (?F ,(lambda (f w)
+              (format "%s-%02d-%02d"
+                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
+                      m d)))
+       (?D ,(format "%02d/%02d/%02d" m d (mod (abs y) 100)) nil nil)
+       (?x ,(format "%02d/%02d/%04d" m d y) nil nil)))))
+
+(defun slothbar-format-ethiopic-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Ethiopic calendar.
+
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `ethiopic' calendar
+backend.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Ethiopic-specific directives:
+
+  %A   Full Ethiopic weekday name (Ehud, Segno, ..., Kidame)
+  %a   Abbreviated 3-letter Ethiopic weekday name (Ehu, Seg, ..., Kid)
+  %B   Full Ethiopic month name (Maskaram through Pagumen)
+  %b   Abbreviated Ethiopic month name (4 letters, e.g., \"Mask\", \"Pagu\")
+  %h   Same as %b
+  %m   Ethiopic month number (01..13; 13 is Pagumen)
+  %d   Zero-padded day of Ethiopic month (01..30, or 01..06 in month 13)
+  %e   Space-padded day of Ethiopic month ( 1..30)
+  %j   Day of the Ethiopic year (001..366)
+  %Y   Ethiopian Era year (Amete Mihret, 1 = 8 CE)
+  %y   Two-digit year within century (00..99)
+  %C   Century number (year / 100)
+  %F   ISO-style numeric Ethiopic date (YYYY-MM-DD)
+  %D   Slash-delimited Ethiopic date (MM/DD/YY)
+  %x   Slash-delimited Ethiopic date with 4-digit year (MM/DD/YYYY)
+
+Any unrecognized directives (such as %u, %w, %H, %M, %S, %T, %Z, or %z)
+fall back to `format-time-string'."
+  (slothbar-format-calendar-time-string 'ethiopic format-string time zone))
+
+;;; French Republican Calendar
+
+(require 'cal-french)
+
+(defconst slothbar-french-decade-days
+  ["Primidi" "Duodi" "Tridi" "Quartidi" "Quintidi"
+   "Sextidi" "Septidi" "Octidi" "Nonidi" "Décadi"]
+  "Names of the 10 days in a French Republican décade.")
+
+(defconst slothbar-french-sansculottides
+  ["La Fête de la Vertu" "La Fête du Génie" "La Fête du Travail"
+   "La Fête de l'Opinion" "La Fête des Récompenses" "La Fête de la Révolution"]
+  "Names of the 5 or 6 complementary days at the end of the Republican year.")
+
+(slothbar-register-calendar
+ 'french
+ :resolve-fn
+ (lambda (abs-date decoded _time _zone)
+   (let* ((fr-date (calendar-french-from-absolute abs-date))
+          (m (nth 0 fr-date)) (d (nth 1 fr-date)) (y (nth 2 fr-date))
+          (doy (+ (* (1- m) 30) d))
+          (dec-idx (mod (1- d) 10))
+          (day-full (if (= m 13) (aref slothbar-french-sansculottides (1- d))
+                      (aref slothbar-french-decade-days dec-idx)))
+          (day-abbr (if (= m 13) (format "SC%d" d) (substring day-full 0 3)))
+          (mon-full (if (= m 13) "Sansculottides"
+                      (aref calendar-french-month-name-array (1- m))))
+          (mon-abbr (if (= m 13) "San" (substring mon-full 0 4)))
+          (std-secs (+ (* (decoded-time-hour decoded) 3600)
+                       (* (decoded-time-minute decoded) 60)
+                       (decoded-time-second decoded)))
+          (tot-dec (floor (/ (* std-secs 100000.0) 86400.0)))
+          (dh (/ tot-dec 10000))
+          (dm (/ (mod tot-dec 10000) 100))
+          (ds (mod tot-dec 100)))
+     `((?a ,day-abbr nil nil)
+       (?A ,day-full nil nil)
+       (?u ,(1+ dec-idx) nil t)
+       (?w ,(mod (1+ dec-idx) 10) nil t)
+       (?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?j ,doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?Y ,y ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?R ,(slothbar-calendar-roman-numeral y) nil nil)
+       (?H ,dh ?0 t)
+       (?k ,dh ?\s t)
+       (?M ,dm ?0 t)
+       (?S ,ds ?0 t)
+       (?F ,(lambda (f w) (format "%s-%02d-%02d" (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t) m d)))
+       (?T ,(format "%02d:%02d:%02d" dh dm ds) nil nil)))))
+
+(defun slothbar-format-french-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the French Republican calendar.
+
+This is a convenience wrapper around `slothbar-format-calendar-time-string' for
+the `french' calendar backend.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following French Republican directives:
+
+  Date & Décade:
+    %A   Full décade day name (Primidi..Décadi, or Sansculottide festival)
+    %a   Abbreviated décade day name (Pri..Déc, or SC1..SC6)
+    %u   Day of décade (1..10, or 1..6 during Sansculottides)
+    %w   Zero-based day of décade (1..9 for Primidi..Nonidi, 0 for Décadi)
+    %B   Full Republican month name (Vendémiaire..Fructidor, or Sansculottides)
+    %b   Abbreviated 4-letter month name (Vend..Fruc, or San)
+    %h   Same as %b
+    %m   Republican month number (01..12, or 13 for Sansculottides)
+    %d   Zero-padded day of month (01..30, or 01..06 in month 13)
+    %e   Space-padded day of month ( 1..30)
+    %j   Day of the Republican year (001..366)
+    %Y   Republican Era year (1 = 1792 CE)
+    %y   Two-digit Republican year within century (00..99)
+    %R   Republican year in Roman numerals (e.g., \"CCXXXV\")
+    %F   ISO-style numeric Republican date (YYYY-MM-DD)
+
+  Decimal Time (10-hour day / 100-minute hour / 100-second minute):
+    %H   Zero-padded decimal hour (00..09)
+    %k   Space-padded decimal hour ( 0.. 9)
+    %M   Zero-padded decimal minute (00..99)
+    %S   Zero-padded decimal second (00..99)
+    %T   Composite decimal time (HH:MM:SS)
+
+Any unrecognized directives (such as %Z, %z, %s, %n, or %t) fall back
+to `format-time-string'."
+  (slothbar-format-calendar-time-string 'french format-string time zone))
+
+;;; Hebrew Calendar
+
+(require 'cal-hebrew)
+
+(defconst slothbar-hebrew-weekdays
+  ["Yom Rishon" "Yom Sheni" "Yom Shlishi" "Yom Revi'i"
+   "Yom Chamishi" "Yom Shishi" "Shabbat"]
+  "Hebrew names for the 7 days of the week, indexed 0=Sunday .. 6=Saturday.")
+
+(defconst slothbar-hebrew-weekdays-abbr
+  ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sha"]
+  "Short weekday labels for the Hebrew week (or 3-letter Yom/Sha codes).")
+
+(slothbar-register-calendar
+ 'hebrew
+ :rollover-fn #'slothbar-calendar-sunset-rollover
+ :resolve-fn
+ (lambda (abs-date decoded _time _zone)
+   (let* ((heb-date (calendar-hebrew-from-absolute abs-date))
+          ;; Note: In cal-hebrew.el, 1=Nisan .. 6=Elul, 7=Tishri .. 12=Adar (13=Adar II)
+          (m (nth 0 heb-date))
+          (d (nth 1 heb-date))
+          (y (nth 2 heb-date)) ; Anno Mundi (A.M., 1 = 3761 BCE)
+          (leap-p (calendar-hebrew-leap-year-p y))
+          ;; Civil year starts on 1 Tishri (month 7)
+          (h-year-start (calendar-hebrew-to-absolute (list 7 1 y)))
+          (h-doy (1+ (- abs-date h-year-start)))
+          ;; Civil month order (1=Tishri .. 12/13=Elul) for sequential sorting
+          (civil-m (if (>= m 7) (- m 6) (+ m (if leap-p 7 6))))
+          ;; Month names from Emacs's built-in common/leap arrays
+          (mon-array (if leap-p
+                         calendar-hebrew-month-name-array-leap-year
+                       calendar-hebrew-month-name-array-common-year))
+          (mon-full (aref mon-array (1- m)))
+          (mon-abbr (cond ((string= mon-full "Adar I") "Adr1")
+                          ((string= mon-full "Adar II") "Adr2")
+                          ((string= mon-full "Marheshvan") "Hesh")
+                          (t (substring mon-full 0 (min 4 (length mon-full))))))
+          ;; Hebrew weekday names (0=Sunday .. 6=Saturday)
+          (dow (decoded-time-weekday decoded))
+          (wday-full (aref slothbar-hebrew-weekdays dow))
+          (wday-abbr (if (= dow 6) "Sha"
+                       (concat "Y." (substring (nth 1 (split-string wday-full)) 0 2)))))
+     `((?a ,wday-abbr nil nil)
+       (?A ,wday-full nil nil)
+       (?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?j ,h-doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?O ,civil-m ?0 t)
+       (?L ,(if leap-p "Leap" "") nil nil)
+       (?Y ,y ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?C ,(floor y 100) ?0 t)
+       (?F ,(lambda (f w)
+              (format "%s-%02d-%02d"
+                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
+                      civil-m d)))
+       (?D ,(format "%02d/%02d/%02d" m d (mod (abs y) 100)) nil nil)
+       (?x ,(format "%02d/%02d/%04d" m d y) nil nil)))))
+
+(defun slothbar-format-hebrew-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Hebrew lunisolar calendar.
+
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `hebrew' calendar
+backend.  Uses `slothbar-calendar-sunset-rollover' when
+`calendar-latitude' and `calendar-longitude' are set.  TIME and ZONE
+have the same meanings as in `format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Hebrew-specific directives:
+
+  %A   Full Hebrew weekday name (Yom Rishon, ..., Shabbat)
+  %a   Abbreviated Hebrew weekday name (Y.Ri, Y.Sh, ..., Sha)
+  %B   Full Hebrew month name (Nisan..Adar, or Adar I / Adar II in leap years)
+  %b   Abbreviated Hebrew month name (4 letters, e.g., \"Tish\", \"Adr1\", \"Adr2\")
+  %h   Same as %b
+  %m   Ecclesiastical month number (01=Nisan .. 07=Tishri .. 12/13=Adar/Adar II)
+  %O   Civil month number from Tishri (01=Tishri .. 12/13=Elul)
+  %L   Leap year indicator (\"Leap\" during 13-month leap years, else \"\")
+  %d   Zero-padded day of Hebrew month (01..30)
+  %e   Space-padded day of Hebrew month ( 1..30)
+  %j   Day of the Hebrew civil year counting from 1 Tishri (001..385)
+  %Y   Anno Mundi (A.M.) year (1 = 3761 BCE)
+  %y   Two-digit year within century (00..99)
+  %C   Century number (year / 100)
+  %F   ISO-style numeric Hebrew date using civil month order (YYYY-MM-DD)
+  %D   Slash-delimited Hebrew date using ecclesiastical month (MM/DD/YY)
+  %x   Slash-delimited Hebrew date with 4-digit year (MM/DD/YYYY)
+
+Any unrecognized directives (such as %u, %w, %H, %S, %T, %Z, or %z)
+fall back to `format-time-string'."
+  (slothbar-format-calendar-time-string 'hebrew format-string time zone))
+
+;;; Islamic Calendar
+
+(require 'cal-islam)
+
+(defconst slothbar-islamic-weekdays
+  ["Al-Ahad" "Al-Ithnayn" "Al-Thulatha" "Al-Arba'a"
+   "Al-Khamis" "Al-Jumu'ah" "Al-Sabt"]
+  "Arabic/Islamic names for the 7 days of the week, indexed 0=Sunday .. 6=Saturday.")
+
+(defconst slothbar-islamic-month-abbrevs
+  ["Muh" "Saf" "Rb1" "Rb2" "Jm1" "Jm2"
+   "Raj" "Sha" "Ram" "Shw" "DhQ" "DhH"]
+  "Unambiguous 3-letter abbreviations for the 12 Islamic months.")
+
+(slothbar-register-calendar
+ 'islamic
+ :rollover-fn #'slothbar-calendar-sunset-rollover
+ :resolve-fn
+ (lambda (abs-date decoded _time _zone)
+   (let* ((isl-date (calendar-islamic-from-absolute abs-date))
+          (m (nth 0 isl-date)) ; 1..12 (Muharram .. Dhu al-Hijjah)
+          (d (nth 1 isl-date)) ; 1..29 or 30
+          (y (nth 2 isl-date)) ; Anno Hegirae (A.H., 1 = 622 CE)
+          ;; Day of Hijri year (%j): 1..354 or 355
+          (i-year-start (calendar-islamic-to-absolute (list 1 1 y)))
+          (i-doy (1+ (- abs-date i-year-start)))
+          ;; Month names from `calendar-islamic-month-name-array' (12 entries)
+          (mon-full (aref calendar-islamic-month-name-array (1- m)))
+          (mon-abbr (aref slothbar-islamic-month-abbrevs (1- m)))
+          ;; Arabic weekday names (0=Sunday .. 6=Saturday)
+          (dow (decoded-time-weekday decoded))
+          (wday-full (aref slothbar-islamic-weekdays dow))
+          ;; Strip "Al-" prefix for compact 3-letter abbreviation (Aha, Ith, Thu, ...)
+          (wday-abbr (substring (replace-regexp-in-string "\\`Al-" "" wday-full) 0 3)))
+     `((?a ,wday-abbr nil nil)
+       (?A ,wday-full nil nil)
+       (?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?j ,i-doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?Y ,y ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?C ,(floor y 100) ?0 t)
+       (?F ,(lambda (f w)
+              (format "%s-%02d-%02d"
+                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
+                      m d)))
+       (?D ,(format "%02d/%02d/%02d" m d (mod (abs y) 100)) nil nil)
+       (?x ,(format "%02d/%02d/%04d" m d y) nil nil)))))
+
+(defun slothbar-format-islamic-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Islamic (Hijri) calendar.
+
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `islamic' calendar
+backend.  Uses `slothbar-calendar-sunset-rollover' when
+`calendar-latitude' and `calendar-longitude' are set.  TIME and ZONE
+have the same meanings as in `format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Islamic-specific directives:
+
+  %A   Full Arabic weekday name (Al-Ahad, Al-Ithnayn, ..., Al-Sabt)
+  %a   Abbreviated 3-letter weekday name (Aha, Ith, Thu, Arb, Kha, Jum, Sab)
+  %B   Full Islamic month name (Muharram through Dhu al-Hijjah)
+  %b   Abbreviated 3-letter Islamic month name (Muh, Saf, Rb1, Rb2, ..., DhH)
+  %h   Same as %b
+  %m   Islamic month number (01..12)
+  %d   Zero-padded day of Islamic month (01..30)
+  %e   Space-padded day of Islamic month ( 1..30)
+  %j   Day of the Hijri year (001..355)
+  %Y   Anno Hegirae (A.H.) year (1 = 622 CE)
+  %y   Two-digit year within century (00..99)
+  %C   Century number (year / 100)
+  %F   ISO-style numeric Hijri date (YYYY-MM-DD)
+  %D   Slash-delimited Hijri date (MM/DD/YY)
+  %x   Slash-delimited Hijri date with 4-digit year (MM/DD/YYYY)
+
+Any unrecognized directives (such as %u, %w, %H, %M, %S, %T, %Z, or %z)
+fall back to `format-time-string'."
+  (slothbar-format-calendar-time-string 'islamic format-string time zone))
+
+;;; ISO Calendar
+
+(require 'cal-iso)
+
+(slothbar-register-calendar
+ 'iso
+ :resolve-fn
+ (lambda (abs-date _decoded _time _zone)
+   (let* ((iso-date (calendar-iso-from-absolute abs-date))
+          ;; Note: In cal-iso.el, the tuple order is (WEEK DAY YEAR)
+          (w (nth 0 iso-date)) ; 1..53
+          (d (nth 1 iso-date)) ; 1..7 (1=Monday .. 7=Sunday)
+          (y (nth 2 iso-date)) ; ISO week-numbering year
+          ;; Day of ISO week-year (%j): 1..364 or 371
+          (iso-year-start (calendar-iso-to-absolute (list 1 1 y)))
+          (iso-doy (1+ (- abs-date iso-year-start)))
+          ;; Standard ISO 8601 week-date string (YYYY-Www-D)
+          (iso-full (format "%04d-W%02d-%d" y w d)))
+     `((?V ,w ?0 t)
+       (?W ,w ?0 t)
+       (?u ,d nil t)
+       (?d ,d nil t)
+       (?G ,y ?0 t)
+       (?Y ,y ?0 t)
+       (?g ,(mod (abs y) 100) ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?C ,(floor y 100) ?0 t)
+       (?j ,iso-doy ?0 t)
+       (?F ,iso-full nil nil)
+       (?x ,iso-full nil nil)))))
+
+(defun slothbar-format-iso-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the ISO 8601 week-date calendar.
+
+This is a convenience wrapper around `slothbar-format-calendar-time-string' for
+the `iso' calendar backend.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following ISO week-date directives:
+
+  %G   4-digit ISO week-numbering year (e.g., \"2026\")
+  %Y   Same as %G
+  %g   2-digit ISO week-numbering year (00..99)
+  %y   Same as %g
+  %C   Century number (ISO year / 100)
+  %V   ISO week number (01..53)
+  %W   Same as %V
+  %u   ISO weekday number (1=Monday .. 7=Sunday)
+  %d   Same as %u
+  %j   Day of the ISO week-numbering year (001..371)
+  %F   Full ISO 8601 week-date string (YYYY-Www-D, e.g., \"2026-W49-7\")
+  %x   Same as %F
+
+Any unrecognized directives (such as %A, %a, %H, %M, %S, %T, %Z, or %z)
+fall back to `format-time-string'."
+  (slothbar-format-calendar-time-string 'iso format-string time zone))
+
+;;; Julian Calendar
+
+(require 'cal-julian)
+
+(slothbar-register-calendar
+ 'julian
+ :resolve-fn
+ (lambda (abs-date _decoded _time _zone)
+   (let* ((jul-date (calendar-julian-from-absolute abs-date))
+          (m (nth 0 jul-date)) ; 1..12
+          (d (nth 1 jul-date)) ; 1..31
+          ;; cal-julian.el uses astronomical year numbering (0 = 1 BCE, -43 = 44 BCE)
+          (y (nth 2 jul-date))
+          (doy (1+ (- abs-date (calendar-julian-to-absolute (list 1 1 y)))))
+          (mon-full (aref calendar-month-name-array (1- m)))
+          (mon-abbr (aref calendar-month-abbrev-array (1- m)))
+          (era (if (> y 0) "CE" "BCE"))
+          (hist-y (if (> y 0) y (- 1 y))))
+     `((?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?j ,doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?Y ,y ?0 t)
+       (?O ,hist-y nil t)
+       (?E ,era nil nil)
+       (?y ,(mod hist-y 100) ?0 t)
+       (?C ,(floor y 100) ?0 t)
+       (?F ,(lambda (f w)
+              (format "%s-%02d-%02d"
+                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
+                      m d)))
+       (?D ,(format "%02d/%02d/%02d" m d (mod hist-y 100)) nil nil)
+       (?x ,(lambda (f w)
+              (format "%02d/%02d/%s"
+                      m d
+                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t))))))))
+
+(defun slothbar-format-julian-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Julian calendar.
+
+This is a convenience wrapper around `slothbar-format-calendar-time-string' for
+the `julian' calendar backend.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Julian-specific directives:
+
+  %B   Full month name (January through December)
+  %b   Abbreviated 3-letter month name (Jan through Dec)
+  %h   Same as %b
+  %m   Month number (01..12)
+  %d   Zero-padded day of month (01..31)
+  %e   Space-padded day of month ( 1..31)
+  %j   Day of the Julian year (001..366)
+  %Y   Astronomical Julian year (includes year 0; e.g., -0043 for 44 BCE)
+  %O   Historical unsigned year without year zero (e.g., 44 for 44 BCE)
+  %E   Historical era label (\"CE\" for year >= 1, \"BCE\" for year <= 0)
+  %y   Two-digit astronomical year within century (00..99)
+  %C   Century number (astronomical year / 100)
+  %F   ISO-style numeric Julian date (YYYY-MM-DD, e.g., \"-0043-03-15\")
+  %D   Slash-delimited Julian date (MM/DD/YY)
+  %x   Slash-delimited Julian date with 4-digit year (MM/DD/YYYY)
+
+Any unrecognized directives (such as %A, %a, %u, %w, %H, %M, %S, %T, %Z,
+or %z) fall back to `format-time-string'."
+  (slothbar-format-calendar-time-string 'julian format-string time zone))
+
+;;; Mayan Calendar
+
+(require 'cal-mayan)
+
+(slothbar-register-calendar
+ 'mayan
+ :resolve-fn
+ (lambda (abs-date _decoded _time _zone)
+   (let* (;; 1. Long Count: (BAKTUN KATUN TUN UINAL KIN)
+          (lc (calendar-mayan-long-count-from-absolute abs-date))
+          (baktun (nth 0 lc)) ; 144,000 days
+          (katun  (nth 1 lc)) ;   7,200 days
+          (tun    (nth 2 lc)) ;     360 days
+          (uinal  (nth 3 lc)) ;      20 days
+          (kin    (nth 4 lc)) ;       1 day
+          (lc-str (format "%d.%d.%d.%d.%d" baktun katun tun uinal kin))
+          ;; 2. Haab' (365-day solar calendar): (HAAB-DAY . HAAB-MONTH)
+          (haab (calendar-mayan-haab-from-absolute abs-date))
+          (h-day (car haab))   ; 0..19 (or 0..4 in Uayeb)
+          (h-mon (cdr haab))   ; 1..19 (19 = Uayeb)
+          (h-mon-full (aref calendar-mayan-haab-month-name-array (1- h-mon)))
+          (h-mon-abbr (substring h-mon-full 0 (min 3 (length h-mon-full))))
+          (h-doy (+ (* (1- h-mon) 20) h-day 1)) ; 1..365
+          ;; 3. Tzolk'in (260-day sacred calendar): (TZOLKIN-NUM . TZOLKIN-NAME-IDX)
+          (tzolkin (calendar-mayan-tzolkin-from-absolute abs-date))
+          (t-num (car tzolkin))  ; 1..13
+          (t-idx (cdr tzolkin))  ; 1..20
+          (t-name (aref calendar-mayan-tzolkin-names-array (1- t-idx)))
+          (t-abbr (substring t-name 0 (min 3 (length t-name)))))
+     `(;; Long Count components & composite
+       (?L ,lc-str nil nil)
+       (?F ,lc-str nil nil)
+       (?C ,baktun nil t)
+       (?K ,katun ?0 t)
+       (?Y ,tun ?0 t)
+       (?U ,uinal ?0 t)
+       (?k ,kin nil t)
+       ;; Haab' (Solar Year)
+       (?d ,h-day ?0 t)
+       (?e ,h-day ?\s t)
+       (?j ,h-doy ?0 t)
+       (?m ,h-mon ?0 t)
+       (?B ,h-mon-full nil nil)
+       (?b ,h-mon-abbr nil nil)
+       (?h ,h-mon-abbr nil nil)
+       ;; Tzolk'in (Sacred 260-day cycle)
+       (?N ,t-num nil t)
+       (?A ,t-name nil nil)
+       (?a ,t-abbr nil nil)
+       (?E ,(format "%d %s" t-num t-name) nil nil)))))
+
+(defun slothbar-format-mayan-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Mayan calendar system.
+
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `mayan' calendar backend.
+TIME and ZONE have the same meanings as in `format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
+field widths, as well as the following Mayan-specific directives:
+
+  Long Count:
+    %L   Full dot-separated Long Count (e.g., \"13.0.14.2.15\")
+    %F   Same as %L
+    %C   Baktun (144,000-day cycle, e.g., \"13\")
+    %K   Katun (7,200-day cycle, 00..19)
+    %Y   Tun (360-day cycle, 00..19)
+    %U   Uinal (20-day cycle, 00..17)
+    %k   Kin (single day, 0..19)
+
+  Haab' (365-day vague solar calendar):
+    %B   Full Haab' month name (Pop through Cumku, or Uayeb)
+    %b   Abbreviated 3-letter Haab' month name (Pop, Uo, Zip, ..., Uay)
+    %h   Same as %b
+    %m   Haab' month number (01..19; 19 is Uayeb)
+    %d   Zero-padded Haab' day of month (00..19, or 00..04 in Uayeb)
+    %e   Space-padded Haab' day of month ( 0..19)
+    %j   Day of the 365-day Haab' year (001..365)
+
+  Tzolk'in (260-day sacred calendar):
+    %E   Full Tzolk'in date (e.g., \"12 Men\")
+    %N   Tzolk'in trecena number (1..13)
+    %A   Full Tzolk'in day name (Imix through Ahau)
+    %a   Abbreviated 3-letter Tzolk'in day name (Imi, Ik, Akb, ..., Aha)
+
+Any unrecognized directives (such as %H, %M, %S, %T, %Z, or %z) fall back
+to `format-time-string'."
+  (slothbar-format-calendar-time-string 'mayan format-string time zone))
+
+;;; Persian Calendar
+
+(require 'cal-persia)
+
+(defconst slothbar-persian-weekdays
+  ["Yekshanbeh" "Doshanbeh" "Seshanbeh" "Chaharshanbeh"
+   "Panjshanbeh" "Jom'eh" "Shanbeh"]
+  "Persian names for the 7 days of the week, indexed 0=Sunday .. 6=Saturday.")
+
+(defconst slothbar-persian-weekdays-abbr
+  ["Yek" "Dos" "Ses" "Cha" "Pan" "Jom" "Sha"]
+  "Abbreviated 3-letter Persian weekday names, indexed 0=Sunday .. 6=Saturday.")
+
+(slothbar-register-calendar
+ 'persian
+ :resolve-fn
+ (lambda (abs-date decoded _time _zone)
+   (let* ((per-date (calendar-persian-from-absolute abs-date))
+          (m (nth 0 per-date)) ; 1..12 (Farvardin .. Esfand)
+          (d (nth 1 per-date)) ; 1..31
+          (y (nth 2 per-date)) ; Solar Hijri year (A.P., 1 = 622 CE)
+          ;; Day of Persian year (%j): 1..365 or 366
+          (p-year-start (calendar-persian-to-absolute (list 1 1 y)))
+          (p-doy (1+ (- abs-date p-year-start)))
+          ;; Month names from `calendar-persian-month-name-array' (12 entries)
+          (mon-full (aref calendar-persian-month-name-array (1- m)))
+          (mon-abbr (substring mon-full 0 (min 3 (length mon-full))))
+          ;; Persian weekday names (Saturday = 1st day Shanbeh .. Friday = 7th day Jom'eh)
+          (dow (decoded-time-weekday decoded))
+          (wday-full (aref slothbar-persian-weekdays dow))
+          (wday-abbr (aref slothbar-persian-weekdays-abbr dow))
+          (p-wday-num (1+ (mod (1+ dow) 7)))) ; Sat=1 .. Fri=7
+     `((?a ,wday-abbr nil nil)
+       (?A ,wday-full nil nil)
+       (?u ,p-wday-num nil t)
+       (?w ,(1- p-wday-num) nil t)
+       (?d ,d ?0 t)
+       (?e ,d ?\s t)
+       (?j ,p-doy ?0 t)
+       (?b ,mon-abbr nil nil)
+       (?h ,mon-abbr nil nil)
+       (?B ,mon-full nil nil)
+       (?m ,m ?0 t)
+       (?Y ,y ?0 t)
+       (?y ,(mod (abs y) 100) ?0 t)
+       (?C ,(floor y 100) ?0 t)
+       (?F ,(lambda (f w)
+              (format "%s-%02d-%02d"
+                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
+                      m d)))
+       (?D ,(format "%02d/%02d/%02d" m d (mod (abs y) 100)) nil nil)
+       (?x ,(format "%02d/%02d/%04d" m d y) nil nil)))))
+
+(defun slothbar-format-persian-time-string (format-string &optional time zone)
+  "Format TIME according to FORMAT-STRING using the Persian calendar.
+
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `persian' calendar
+backend.  TIME and ZONE have the same meanings as in
+`format-time-string'.
+
+Supports standard `format-time-string' flags (`-', `_', `0', `^', `#')
+and field widths, as well as the following Persian-specific directives:
+
+  %A   Full Persian weekday name (Yekshanbeh, Doshanbeh, ..., Shanbeh)
+  %a   Abbreviated 3-letter Persian weekday name
+       (Yek, Dos, Ses, Cha, Pan, Jom, Sha)
+  %u   Persian weekday number (1=Shanbeh/Saturday .. 7=Jom'eh/Friday)
+  %w   Zero-based Persian weekday number (0=Shanbeh .. 6=Jom'eh)
+  %B   Full Persian month name (Farvardin through Esfand)
+  %b   Abbreviated 3-letter Persian month name (Far, Ord, Kho, ..., Esf)
+  %h   Same as %b
+  %m   Persian month number (01..12)
+  %d   Zero-padded day of Persian month (01..31)
+  %e   Space-padded day of Persian month ( 1..31)
+  %j   Day of the Persian year (001..366)
+  %Y   Solar Hijri (A.P.) year (1 = 622 CE)
+  %y   Two-digit year within century (00..99)
+  %C   Century number (year / 100)
+  %F   ISO-style numeric Persian date (YYYY-MM-DD)
+  %D   Slash-delimited Persian date (MM/DD/YY)
+  %x   Slash-delimited Persian date with 4-digit year (MM/DD/YYYY)
+
+Any unrecognized directives (such as %H, %M, %S, %T, %Z, or %z) fall back
+to `format-time-string'."
+  (slothbar-format-calendar-time-string 'persian format-string time zone))
 
 (provide 'slothbar-date)
 ;;; slothbar-date.el ends here

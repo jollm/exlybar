@@ -43,6 +43,7 @@
 (require 'slothbar-sysinfo)
 (require 'slothbar-layout)
 (require 'slothbar-module)
+(require 'slothbar-date)
 (require 'slothbar-draw-op)
 (require 'slothbar-focus)
 (require 'slothbar-volume)
@@ -2114,6 +2115,311 @@
             (should image)
             (should (= 4 (nth 1 image)))))
       (delete-directory root t))))
+
+(ert-deftest slothbar-unit-calendar-modifiers ()
+  "Calendar modifier and Roman numeral helpers behave predictably."
+  (should (equal "007" (slothbar-calendar-apply-modifiers 7 ?0 3 ?\s t)))
+  (should (equal " 7" (slothbar-calendar-apply-modifiers 7 ?_ 2 ?0 t)))
+  (should (equal "-0044" (slothbar-calendar-apply-modifiers -44 ?0 4 ?0 t)))
+  (should (equal "-00044" (slothbar-calendar-apply-modifiers -44 ?0 5 ?0 t)))
+  (should (equal " -44" (slothbar-calendar-apply-modifiers -44 ?_ 4 ?0 t)))
+  (should (equal "abc" (slothbar-calendar-apply-modifiers "AbC" ?# nil nil nil)))
+  (should (equal "MCMXCIV" (slothbar-calendar-roman-numeral 1994))))
+
+(ert-deftest slothbar-unit-calendar-registry ()
+  "Custom calendars resolve tokens and leave unknown directives alone."
+  (let ((name 'slothbar-unit-calendar)
+        (time (date-to-time "2026-12-05 12:00:00")))
+    (unwind-protect
+        (progn
+          (slothbar-register-calendar
+           name
+           :resolve-fn
+           (lambda (_abs _decoded _time _zone)
+             '((?X "AbC" nil nil) (?n 7 ?0 t))))
+          (should
+           (equal "AbC 007 abc"
+                  (slothbar-format-calendar-time-string
+                   name "%X %03n %#X" time nil)))
+          (should
+           (equal (format-time-string "%H:%M" time nil)
+                  (slothbar-format-calendar-time-string
+                   name "%H:%M" time nil)))
+          (should-error
+           (slothbar-format-calendar-time-string
+            'slothbar-unknown-calendar "%Y" time nil)))
+      (remhash name slothbar-calendar-registry))))
+
+(ert-deftest slothbar-unit-calendar-known-dates ()
+  "Stable calendar backends agree with known 2026-12-05 conversions."
+  (let ((time (date-to-time "2026-12-05 12:00:00")))
+    (should (equal "2026-W49-6"
+                   (slothbar-format-iso-time-string "%F" time nil)))
+    (should (equal "2026-11-22"
+                   (slothbar-format-julian-time-string "%Y-%m-%d" time nil)))
+    (should (equal "1743-3-26"
+                   (slothbar-format-coptic-time-string "%Y-%m-%d" time nil)))
+    (should (equal "2019-3-26"
+                   (slothbar-format-ethiopic-time-string "%Y-%m-%d" time nil)))
+    (should (equal "235-3-15"
+                   (slothbar-format-french-time-string "%Y-%m-%d" time nil)))))
+
+(ert-deftest slothbar-unit-calendar-chinese-huangdi-leap ()
+  "Chinese New Year years and leap-month dates format correctly."
+  (let ((new-years '((2024 2 10 "4721|01|01|Month 1|正月|初一")
+                     (2025 1 29 "4722|01|01|Month 1|正月|初一")
+                     (2026 2 17 "4723|01|01|Month 1|正月|初一")))
+        (leap-months '((2017 7 23 "4714|06|01|Leap Month 6|閏六月|初一|4714-06L-01")
+                       (2020 5 23 "4717|04|01|Leap Month 4|閏四月|初一|4717-04L-01")
+                       (2023 3 22 "4720|02|01|Leap Month 2|閏二月|初一|4720-02L-01")
+                       (2025 7 25 "4722|06|01|Leap Month 6|閏六月|初一|4722-06L-01"))))
+    (dolist (case new-years)
+      (pcase-let* ((`(,year ,month ,day ,expected) case)
+                   (time (date-to-time
+                          (format "%04d-%02d-%02d 12:00:00" year month day))))
+        (should (equal expected
+                       (slothbar-format-chinese-time-string
+                        "%Y|%02m|%02d|%B|%h|%D" time nil)))))
+    (dolist (case leap-months)
+      (pcase-let* ((`(,year ,month ,day ,expected) case)
+                   (time (date-to-time
+                          (format "%04d-%02d-%02d 12:00:00" year month day))))
+        (should (equal expected
+                       (slothbar-format-chinese-time-string
+                        "%Y|%02m|%02d|%B|%h|%D|%F" time nil)))))))
+
+(ert-deftest slothbar-unit-calendar-bahai-dates ()
+  "Bahá'í dates include Naw-Rúz and the Bahá year."
+  (let ((calendar-latitude nil)
+        (calendar-longitude nil))
+    (should (equal "181|01|01|Bahá|Bahá"
+                   (slothbar-format-bahai-time-string
+                    "%Y|%02m|%02d|%B|%E"
+                    (date-to-time "2024-03-20 12:00:00") nil)))
+    (should (equal "182|01|01|Bahá|Bahá"
+                   (slothbar-format-bahai-time-string
+                    "%Y|%02m|%02d|%B|%E"
+                    (date-to-time "2025-03-20 12:00:00") nil)))))
+
+(ert-deftest slothbar-unit-calendar-hebrew-dates ()
+  "Hebrew dates include Rosh Hashanah and a leap-month year."
+  (let ((calendar-latitude nil)
+        (calendar-longitude nil))
+    (should (equal "5785|07|01|Tishri|01|"
+                   (slothbar-format-hebrew-time-string
+                    "%Y|%02m|%02d|%B|%02O|%L"
+                    (date-to-time "2024-10-03 12:00:00") nil)))
+    (should (equal "5786|07|01|Tishri|01|"
+                   (slothbar-format-hebrew-time-string
+                    "%Y|%02m|%02d|%B|%02O|%L"
+                    (date-to-time "2025-09-23 12:00:00") nil)))
+    (should (equal "5784|12|01|Adar I|06|Leap"
+                   (slothbar-format-hebrew-time-string
+                    "%Y|%02m|%02d|%B|%02O|%L"
+                    (date-to-time "2024-02-10 12:00:00") nil)))))
+
+(ert-deftest slothbar-unit-calendar-islamic-dates ()
+  "Islamic dates include Ramadan and Eid al-Fitr."
+  (let ((calendar-latitude nil)
+        (calendar-longitude nil))
+    (should (equal "1445|09|01|Ramadan|Al-Ithnayn"
+                   (slothbar-format-islamic-time-string
+                    "%Y|%02m|%02d|%B|%A"
+                    (date-to-time "2024-03-11 12:00:00") nil)))
+    (should (equal "1445|10|01|Shawwal|Al-Arba'a"
+                   (slothbar-format-islamic-time-string
+                    "%Y|%02m|%02d|%B|%A"
+                    (date-to-time "2024-04-10 12:00:00") nil)))))
+
+(ert-deftest slothbar-unit-calendar-mayan-long-count ()
+  "The Mayan Long Count ending the 13th baktun formats correctly."
+  (should (equal "13.0.0.0.0|Kankin|03|4 Ahau"
+                 (slothbar-format-mayan-time-string
+                  "%L|%B|%02d|%E"
+                  (date-to-time "2012-12-21 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-persian-nowruz ()
+  "Persian Nowruz starts Farvardin of the Solar Hijri year."
+  (should (equal "1403|01|01|Farvardin"
+                 (slothbar-format-persian-time-string
+                  "%Y|%02m|%02d|%B"
+                  (date-to-time "2024-03-20 12:00:00") nil)))
+  (should (equal "1404|01|01|Farvardin"
+                 (slothbar-format-persian-time-string
+                  "%Y|%02m|%02d|%B"
+                  (date-to-time "2025-03-20 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-julian-bce ()
+  "Julian formatting handles proleptic BCE years."
+  (let ((year-1bce
+         (encode-time (list 0 0 12 1 1 -1 nil t nil)))
+        (year-2bce
+         (encode-time (list 0 0 12 1 1 -2 nil t nil)))
+        (year-1ce
+         (encode-time (list 0 0 12 1 1 1 nil t nil))))
+    (should (equal "-1/1/2"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d" year-1bce "UTC")))
+    (should (equal "-2/1/2"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d" year-2bce "UTC")))
+    (should (equal "1/1/3"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d" year-1ce "UTC")))
+    (should (equal "-1/1/2|2|BCE"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d|%O|%E" year-1bce "UTC")))
+    (should (equal "-2/1/2|3|BCE"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d|%O|%E" year-2bce "UTC")))
+    (should (equal "1/1/3|1|CE"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d|%O|%E" year-1ce "UTC")))
+    (should (equal "-1/1/2|2|-1"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d|%y|%C" year-1bce "UTC")))
+    (should (equal "-2/1/2|3|-1"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d|%y|%C" year-2bce "UTC")))
+    (should (equal "1/1/3|1|0"
+                   (slothbar-format-julian-time-string
+                    "%Y/%m/%d|%y|%C" year-1ce "UTC")))))
+
+(ert-deftest slothbar-unit-calendar-julian-ides ()
+  "Julian 15 March 44 BCE matches JDN 1705426 and historical era output."
+  (let ((ides (encode-time (list 0 0 12 13 3 -43 nil t nil))))
+    (should (equal "Wednesday, March 15, 44 BCE"
+                   (slothbar-format-julian-time-string
+                    "%A, %B %-d, %O %E" ides "UTC")))
+    (should (equal "15 Mar 44 bce"
+                   (slothbar-format-julian-time-string
+                    "%-d %b %O %#E" ides "UTC")))
+    (should (equal "-0043-03-15"
+                   (slothbar-format-julian-time-string "%F" ides "UTC")))
+    (should (equal "03/15/44"
+                   (slothbar-format-julian-time-string "%D" ides "UTC")))
+    (should (equal "03/15/-0043"
+                   (slothbar-format-julian-time-string "%x" ides "UTC")))))
+
+(ert-deftest slothbar-unit-calendar-F-width-flags ()
+  "%F honors width and padding flags for function-backed calendars."
+  (let ((chinese (date-to-time "2025-07-25 12:00:00"))
+        (julian (date-to-time "2026-12-05 12:00:00")))
+    (dolist (case '(("%F" "4722-06L-01")
+                    ("%6F" "004722-06L-01")
+                    ("%06F" "004722-06L-01")
+                    ("%-6F" "4722-06L-01")
+                    ("%_6F" "  4722-06L-01")))
+      (should (equal (cadr case)
+                     (slothbar-format-chinese-time-string
+                      (car case) chinese nil))))
+    (dolist (case '(("%F" "2026-11-22")
+                    ("%6F" "002026-11-22")
+                    ("%06F" "002026-11-22")
+                    ("%-6F" "2026-11-22")
+                    ("%_6F" "  2026-11-22")))
+      (should (equal (cadr case)
+                     (slothbar-format-julian-time-string
+                      (car case) julian nil))))))
+
+(ert-deftest slothbar-unit-calendar-iso-bce ()
+  "ISO negative week-years use unsigned %y and signed astronomical %C."
+  (let ((year-3bce
+         (encode-time (list 0 0 12 1 1 -3 nil t nil)))
+        (year-2bce
+         (encode-time (list 0 0 12 1 1 -2 nil t nil)))
+        (year-1ce
+         (encode-time (list 0 0 12 1 1 1 nil t nil))))
+    (should (equal "-3|3|-1"
+                   (slothbar-format-iso-time-string
+                    "%G|%y|%C" year-3bce "UTC")))
+    (should (equal "-2|2|-1"
+                   (slothbar-format-iso-time-string
+                    "%G|%y|%C" year-2bce "UTC")))
+    (should (equal "1|1|0"
+                   (slothbar-format-iso-time-string
+                    "%G|%y|%C" year-1ce "UTC")))))
+
+(ert-deftest slothbar-unit-calendar-literal-percent ()
+  "A literal %% survives the custom calendar formatter."
+  (let ((julian (date-to-time "2026-12-05 12:00:00"))
+        (chinese (date-to-time "2026-02-17 12:00:00")))
+    (should (equal "%Y|2026-11-22"
+                   (slothbar-format-julian-time-string
+                    "%%Y|%F" julian nil)))
+    (should (equal "%|2026-W49-6"
+                   (slothbar-format-iso-time-string
+                    "%%|%F" julian nil)))
+    (should (equal "%|4723"
+                   (slothbar-format-chinese-time-string
+                    "%%|%Y" chinese nil)))))
+
+(ert-deftest slothbar-unit-calendar-registry-loaded ()
+  "Every built-in calendar registers a resolver."
+  (dolist (name '(bahai chinese coptic ethiopic french hebrew islamic
+                  iso julian mayan persian))
+    (should (slothbar-calendar-spec-p
+             (gethash name slothbar-calendar-registry)))))
+
+(ert-deftest slothbar-unit-calendar-sunset-no-location ()
+  "Without location the sunset rollover leaves the instant unchanged."
+  (let ((calendar-latitude nil)
+        (calendar-longitude nil)
+        (time (date-to-time "2026-12-05 12:00:00")))
+    (should (eq time (slothbar-calendar-sunset-rollover time nil)))))
+
+(ert-deftest slothbar-unit-calendar-sunset-rollover-dst ()
+  "Sunset rollover advances at Amsterdam sunset across standard time and DST."
+  (let ((calendar-latitude 52.31)
+        (calendar-longitude 4.76)
+        (tz "Europe/Amsterdam"))
+    (let* ((winter-before
+            (encode-time (list 0 15 16 6 12 2026 nil -1 tz)))
+           (winter-after
+            (encode-time (list 0 45 16 6 12 2026 nil -1 tz)))
+           (summer-before
+            (encode-time (list 0 40 21 15 7 2026 nil -1 tz)))
+           (summer-after
+            (encode-time (list 0 10 22 15 7 2026 nil -1 tz))))
+      (should (equal "14 Qawl 183"
+                     (slothbar-format-bahai-time-string
+                      "%e %B %Y" winter-before tz)))
+      (should (equal "15 Qawl 183"
+                     (slothbar-format-bahai-time-string
+                      "%e %B %Y" winter-after tz)))
+      (should (equal "3 Kalimát 183"
+                     (slothbar-format-bahai-time-string
+                      "%e %B %Y" summer-before tz)))
+      (should (equal "4 Kalimát 183"
+                     (slothbar-format-bahai-time-string
+                      "%e %B %Y" summer-after tz)))
+      (should (equal (format-time-string "%Y-%m-%d" winter-before tz)
+                     (format-time-string
+                      "%Y-%m-%d"
+                      (slothbar-calendar-sunset-rollover winter-before tz)
+                      tz)))
+      (should (equal "2026-12-07"
+                     (format-time-string
+                      "%Y-%m-%d"
+                      (slothbar-calendar-sunset-rollover winter-after tz)
+                      tz)))
+      (should (equal (format-time-string "%Y-%m-%d" summer-before tz)
+                     (format-time-string
+                      "%Y-%m-%d"
+                      (slothbar-calendar-sunset-rollover summer-before tz)
+                      tz)))
+      (should (equal "2026-07-16"
+                     (format-time-string
+                      "%Y-%m-%d"
+                      (slothbar-calendar-sunset-rollover summer-after tz)
+                      tz))))))
+
+(ert-deftest slothbar-unit-date-custom-formatter ()
+  "The date module uses its configurable time-string function."
+  (let ((slothbar-date-format-time-string-fn
+         (lambda (_format &optional _time _zone) "custom-date")))
+    (should (equal "custom-date"
+                   (slothbar-date-format-format (slothbar-date-create))))))
 
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here
