@@ -54,6 +54,26 @@ internal and configuration APIs may still change between releases.
   SVG, cache invalidation, and menu behavior.
 - Add live SNI and dbusmenu smoke tests plus Wayland popup/menu coverage.
 
+** Core lifecycle
+
+*** Fixed
+
+- Make =slothbar-exit= collect modules from active bars, the legacy current
+  bar, and the global module list, so orphaned module update timers are
+  canceled even after a partial startup or bar reconciliation.
+- Ensure disabling =slothbar-mode= always runs =slothbar-exit=, including when
+  =slothbar--enabled= is already nil, so module and provider timers cannot
+  survive a mode toggle.
+- Reset shared focus and sysinfo subscribers, hooks, refresh debounce timers,
+  and provider timers during exit.
+- Make module refresh-timer startup idempotent by canceling any existing timer
+  before scheduling a replacement.
+
+*** Tests
+
+- Add unit coverage for orphaned module cleanup during exit and idempotent
+  module refresh-timer startup.
+
 * 0.32.0 - 2026-11-14
 
 ** Generic module actions
