@@ -2157,12 +2157,27 @@
                    (slothbar-format-iso-time-string "%F" time nil)))
     (should (equal "2026-11-22"
                    (slothbar-format-julian-time-string "%Y-%m-%d" time nil)))
-    (should (equal "1743-3-26"
+    (should (equal "1743-03-26"
                    (slothbar-format-coptic-time-string "%Y-%m-%d" time nil)))
-    (should (equal "2019-3-26"
+    (should (equal "2019-03-26"
                    (slothbar-format-ethiopic-time-string "%Y-%m-%d" time nil)))
-    (should (equal "235-3-15"
+    (should (equal "235-03-15"
                    (slothbar-format-french-time-string "%Y-%m-%d" time nil)))))
+
+(ert-deftest slothbar-unit-calendar-french-decimal-ampm ()
+  "French decimal half-day fields reflect decimal hours and AM/PM."
+  (let ((midnight (encode-time (list 0 0 0 20 3 2024 nil nil 0)))
+        (six (encode-time (list 0 0 6 20 3 2024 nil nil 0)))
+        (noon (encode-time (list 0 0 12 20 3 2024 nil nil 0))))
+    (should (equal "05| 5|AM|am|00:00:00"
+                   (slothbar-format-french-time-string
+                    "%02I|%_2l|%p|%P|%T" midnight "UTC")))
+    (should (equal "02| 2|AM|am|02:50:00"
+                   (slothbar-format-french-time-string
+                    "%02I|%_2l|%p|%P|%T" six "UTC")))
+    (should (equal "05| 5|PM|pm|05:00:00"
+                   (slothbar-format-french-time-string
+                    "%02I|%_2l|%p|%P|%T" noon "UTC")))))
 
 (ert-deftest slothbar-unit-calendar-chinese-huangdi-leap ()
   "Chinese New Year years and leap-month dates format correctly."
@@ -2187,6 +2202,13 @@
         (should (equal expected
                        (slothbar-format-chinese-time-string
                         "%Y|%02m|%02d|%B|%h|%D|%F" time nil)))))))
+
+(ert-deftest slothbar-unit-calendar-chinese-cycle-width ()
+  "Chinese cycle %C is a two-digit field and %-C is unpadded."
+  (let ((time (date-to-time "2026-02-17 12:00:00")))
+    (should (equal "78|78|78"
+                   (slothbar-format-chinese-time-string
+                    "%C|%-C|%02C" time nil)))))
 
 (ert-deftest slothbar-unit-calendar-bahai-dates ()
   "Bahá'í dates include Naw-Rúz and the Bahá year."
@@ -2233,10 +2255,16 @@
 
 (ert-deftest slothbar-unit-calendar-mayan-long-count ()
   "The Mayan Long Count ending the 13th baktun formats correctly."
-  (should (equal "13.0.0.0.0|Kankin|03|4 Ahau"
-                 (slothbar-format-mayan-time-string
-                  "%L|%B|%02d|%E"
-                  (date-to-time "2012-12-21 12:00:00") nil))))
+  (let ((time (date-to-time "2012-12-21 12:00:00")))
+    (should (equal "13.0.0.0.0|Kankin|03|4 Ahau"
+                   (slothbar-format-mayan-time-string
+                    "%L|%B|%02d|%E" time nil)))
+    (should (equal "13.00.00.00.00"
+                   (slothbar-format-mayan-time-string
+                    "%C.%K.%Y.%U.%k" time nil)))
+    (should (equal "13.0.0.0.0"
+                   (slothbar-format-mayan-time-string
+                    "%-C.%-K.%-Y.%-U.%-k" time nil)))))
 
 (ert-deftest slothbar-unit-calendar-persian-nowruz ()
   "Persian Nowruz starts Farvardin of the Solar Hijri year."
@@ -2257,31 +2285,31 @@
          (encode-time (list 0 0 12 1 1 -2 nil t nil)))
         (year-1ce
          (encode-time (list 0 0 12 1 1 1 nil t nil))))
-    (should (equal "-1/1/2"
+    (should (equal "-0001/01/02"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d" year-1bce "UTC")))
-    (should (equal "-2/1/2"
+    (should (equal "-0002/01/02"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d" year-2bce "UTC")))
-    (should (equal "1/1/3"
+    (should (equal "0001/01/03"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d" year-1ce "UTC")))
-    (should (equal "-1/1/2|2|BCE"
+    (should (equal "-0001/01/02|2|BCE"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d|%O|%E" year-1bce "UTC")))
-    (should (equal "-2/1/2|3|BCE"
+    (should (equal "-0002/01/02|3|BCE"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d|%O|%E" year-2bce "UTC")))
-    (should (equal "1/1/3|1|CE"
+    (should (equal "0001/01/03|1|CE"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d|%O|%E" year-1ce "UTC")))
-    (should (equal "-1/1/2|2|-1"
+    (should (equal "-0001/01/02|02|-01"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d|%y|%C" year-1bce "UTC")))
-    (should (equal "-2/1/2|3|-1"
+    (should (equal "-0002/01/02|03|-01"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d|%y|%C" year-2bce "UTC")))
-    (should (equal "1/1/3|1|0"
+    (should (equal "0001/01/03|01|00"
                    (slothbar-format-julian-time-string
                     "%Y/%m/%d|%y|%C" year-1ce "UTC")))))
 
@@ -2330,13 +2358,13 @@
          (encode-time (list 0 0 12 1 1 -2 nil t nil)))
         (year-1ce
          (encode-time (list 0 0 12 1 1 1 nil t nil))))
-    (should (equal "-3|3|-1"
+    (should (equal "-0003|03|-01"
                    (slothbar-format-iso-time-string
                     "%G|%y|%C" year-3bce "UTC")))
-    (should (equal "-2|2|-1"
+    (should (equal "-0002|02|-01"
                    (slothbar-format-iso-time-string
                     "%G|%y|%C" year-2bce "UTC")))
-    (should (equal "1|1|0"
+    (should (equal "0001|01|00"
                    (slothbar-format-iso-time-string
                     "%G|%y|%C" year-1ce "UTC")))))
 
@@ -2387,10 +2415,10 @@
       (should (equal "15 Qawl 183"
                      (slothbar-format-bahai-time-string
                       "%e %B %Y" winter-after tz)))
-      (should (equal "3 Kalimát 183"
+      (should (equal " 3 Kalimát 183"
                      (slothbar-format-bahai-time-string
                       "%e %B %Y" summer-before tz)))
-      (should (equal "4 Kalimát 183"
+      (should (equal " 4 Kalimát 183"
                      (slothbar-format-bahai-time-string
                       "%e %B %Y" summer-after tz)))
       (should (equal (format-time-string "%Y-%m-%d" winter-before tz)
