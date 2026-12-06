@@ -487,6 +487,35 @@
   "A test singleton identifier."
   'unit-singleton)
 
+(ert-deftest slothbar-unit-exit-cancels-orphan-module-timers ()
+  "Exit reaches modules not currently reachable through a bar."
+  (let* ((module (slothbar-module-create :name "orphan"))
+         (slothbar--bars nil)
+         (slothbar--bar nil)
+         (slothbar--modules (list module))
+         (exited nil))
+    (cl-letf (((symbol-function 'slothbar-module-exit)
+               (lambda (m)
+                 (when (eq m module) (setq exited t))))
+              ((symbol-function 'slothbar-focus--reset) #'ignore)
+              ((symbol-function 'slothbar-sysinfo--reset) #'ignore))
+      (slothbar-exit))
+    (should exited)))
+
+(ert-deftest slothbar-unit-module-refresh-timer-idempotent ()
+  "Starting the module refresh timer cancels any existing timer first."
+  (let ((slothbar--module-refresh-timer 'existing-timer)
+        (cancelled nil)
+        (scheduled nil))
+    (cl-letf (((symbol-function 'cancel-timer)
+               (lambda (timer) (setq cancelled timer)))
+              ((symbol-function 'run-at-time)
+               (lambda (&rest _) (setq scheduled 'new-timer) 'new-timer)))
+      (slothbar--start-module-refresh-timer))
+    (should (eq cancelled 'existing-timer))
+    (should (eq scheduled 'new-timer))
+    (should (eq slothbar--module-refresh-timer 'new-timer))))
+
 (ert-deftest slothbar-unit-watch-slothbar-modules-fallback ()
   "The modules watcher reloads only bars inheriting slothbar-modules."
   (let ((inherited (slothbar-create :config '(:width 100)))

@@ -717,7 +717,10 @@ X and Y are bar-local logical coordinates."
 
 (defvar slothbar--module-refresh-timer nil)
 (defun slothbar--start-module-refresh-timer ()
-  "Start a timer to periodically refresh the modules."
+  "Start a timer to periodically refresh the modules.
+Cancel any existing timer first so repeated startup paths cannot duplicate it."
+  (when slothbar--module-refresh-timer
+    (cancel-timer slothbar--module-refresh-timer))
   (setq slothbar--module-refresh-timer
         (run-at-time nil 10 #'slothbar-refresh-modules)))
 
@@ -1201,11 +1204,23 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
                #'slothbar--on-pointer-button)
   (remove-hook 'slothbar-backend-pointer-motion-hook
                #'slothbar--on-pointer-motion)
-  (dolist (bar slothbar--bars)
-    (slothbar--clear-hover bar)
-    (dolist (m (slothbar-module-list bar))
-      (when (slothbar-module-p m)
-        (slothbar-module-exit m))))
+  (let ((modules nil))
+    (dolist (bar slothbar--bars)
+      (slothbar--clear-hover bar)
+      (setq modules (append (slothbar-module-list bar) modules)))
+    ;; Recover modules that are no longer reachable through the active bars,
+    ;; such as after a partial startup failure or a lost legacy bar.
+    (when slothbar--bar
+      (setq modules (append (slothbar-module-list slothbar--bar) modules)))
+    (setq modules (append slothbar--modules modules))
+    (dolist (m (cl-remove-duplicates
+                (cl-remove-if-not #'slothbar-module-p modules)
+                :test #'eq))
+      (ignore-errors (slothbar-module-exit m))))
+  (when (fboundp 'slothbar-focus--reset)
+    (slothbar-focus--reset))
+  (when (fboundp 'slothbar-sysinfo--reset)
+    (slothbar-sysinfo--reset))
   (setq slothbar--last-layout nil)
   (setq slothbar--enabled nil)
   (remove-variable-watcher 'slothbar-modules #'slothbar--watch-slothbar-modules)
@@ -1266,8 +1281,7 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
                           #'slothbar-font--watch-px-size)
     (slothbar))
   (when (not slothbar-mode)
-    (when (slothbar-enabled-p)
-      (slothbar-exit))
+    (slothbar-exit)
     (slothbar--cleanup-mode-hooks)))
 
 (defun slothbar--helpful-printable-value-p (value)

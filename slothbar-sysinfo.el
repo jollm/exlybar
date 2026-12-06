@@ -735,6 +735,13 @@ A nil interval means read once per state."
       (cancel-timer slothbar-sysinfo--provider-timer)
       (setq slothbar-sysinfo--provider-timer nil))))
 
+(defun slothbar-sysinfo--reset ()
+  "Drop all sysinfo subscribers and the shared provider timer."
+  (setq slothbar-sysinfo--subscribers nil)
+  (when slothbar-sysinfo--provider-timer
+    (cancel-timer slothbar-sysinfo--provider-timer)
+    (setq slothbar-sysinfo--provider-timer nil)))
+
 (defun slothbar-sysinfo--due-p (state category now)
   "Return non-nil when CATEGORY is due at NOW according to STATE."
   (let ((last (gethash category (slothbar-sysinfo-state-timestamps state)))

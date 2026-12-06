@@ -139,6 +139,15 @@
       (cancel-timer slothbar-focus--refresh-timer)
       (setq slothbar-focus--refresh-timer nil))))
 
+(defun slothbar-focus--reset ()
+  "Drop all focus subscribers, hooks, and pending refresh timers."
+  (setq slothbar-focus--subscribers 0)
+  (remove-hook 'slothbar-backend-focused-window-change-hook
+               #'slothbar-focus--on-change)
+  (when slothbar-focus--refresh-timer
+    (cancel-timer slothbar-focus--refresh-timer)
+    (setq slothbar-focus--refresh-timer nil)))
+
 (cl-defmethod slothbar-module-supported-p
   ((_m slothbar-focus) (backend slothbar-backend))
   "The focused-window module needs BACKEND focus support."
