@@ -2486,6 +2486,79 @@
     (should (equal '((1 2 3 4 5 6 7 8 9 10))
                    (slothbar-calendar-view-rows view)))))
 
+(ert-deftest slothbar-unit-date-calendar-popup-open ()
+  "Opening the date calendar creates a popup and presents the rendered view."
+  (let* ((m (slothbar-date-create))
+         (bar (slothbar-create :pixel-width 100 :pixel-height 20))
+         (popup (slothbar-popup--make :backend 'test :bar bar :state 'state
+                                      :x 0 :y 0 :width 100 :height 100))
+         (presented nil))
+    (setf (slothbar-module-bar m) bar
+          (slothbar-date-calendar-year m) 2026
+          (slothbar-date-calendar-month m) 12)
+    (cl-letf (((symbol-function 'slothbar-date--calendar-geometry)
+               (lambda (&rest _) (list 100 100 10 20)))
+              ((symbol-function 'slothbar-popup-create)
+               (lambda (&rest _) popup))
+              ((symbol-function 'slothbar-date--calendar-render)
+               (lambda (&rest _) "FRAME"))
+              ((symbol-function 'slothbar-popup-present)
+               (lambda (_popup frame) (setq presented frame)))
+              ((symbol-function 'slothbar-popup-destroy)
+               (lambda (&rest _) nil)))
+      (should (eq popup (slothbar-date--calendar-open m 0)))
+      (should (eq popup (slothbar-date-calendar-popup m)))
+      (should (equal "FRAME" presented))
+      (slothbar-date--calendar-close m)
+      (should-not (slothbar-date-calendar-popup m)))))
+
+(ert-deftest slothbar-unit-date-calendar-click-deferred ()
+  "Calendar open is deferred out of the pointer dispatch."
+  (let ((m (slothbar-date-create))
+        (opened nil))
+    (cl-letf (((symbol-function 'run-at-time)
+               (lambda (_delay _repeat function) (funcall function)))
+              ((symbol-function 'slothbar-date--calendar-open)
+               (lambda (&rest _) (setq opened t))))
+      (slothbar-module-click m 3 4 :left)
+      (should opened))))
+
+(ert-deftest slothbar-unit-date-calendar-geometry-width ()
+  "Calendar geometry uses the widest weekday heading for every column."
+  (let ((view (slothbar-calendar--normalize-view
+               '(:week-length 10
+                 :weekdays ["Sun" "Mon" "Wed" "Thu" "Fri" "Sat"]
+                 :rows ((1 2 3 4 5 6 7 8 9 10))))))
+    (cl-letf (((symbol-function 'slothbar-menu--text-width)
+               (lambda (text) (if (equal text "Wed") 24 10))))
+      (pcase-let* ((`(,width _height ,cell _row-height)
+                    (slothbar-date--calendar-geometry view)))
+        (should (= 10 (slothbar-calendar-view-week-length view)))
+        (should (= 24 cell))
+        (should (>= width (+ (* 10 cell)
+                             (* 2 slothbar-menu-padding))))))))
+
+(ert-deftest slothbar-unit-date-calendar-anchor-x ()
+  "Calendar popups align to the module's left or right edge."
+  (let ((bar (slothbar-create :pixel-width 200)))
+    ;; Left-side module: popup left edge at module left.
+    (should (= 10 (slothbar-date--calendar-anchor-x bar 10 30 100)))
+    ;; Right-side module: popup right edge at module right.
+    (should (= 80 (slothbar-date--calendar-anchor-x bar 150 30 100)))))
+
+(ert-deftest slothbar-unit-date-calendar-cycle ()
+  "Calendar month navigation uses the normalized view's previous/next."
+  (let ((m (slothbar-date-create))
+        (refreshed nil))
+    (setf (slothbar-date-calendar-year m) 2026
+          (slothbar-date-calendar-month m) 12)
+    (cl-letf (((symbol-function 'slothbar-date--calendar-refresh)
+               (lambda (&rest _) (setq refreshed t))))
+      (should (slothbar-date--calendar-cycle m 1))
+      (should (equal 2027 (slothbar-date-calendar-year m)))
+      (should (equal 1 (slothbar-date-calendar-month m)))
+      (should refreshed))))
+
 (ert-deftest slothbar-unit-date-format-presets ()
   "Date scroll actions cycle and wrap format presets per module."
   (let ((m (slothbar-date-create))

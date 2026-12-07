@@ -52,10 +52,13 @@
 (require 'solar)
 
 (require 'slothbar-color)
+(require 'slothbar-menu)
 (require 'slothbar-module-)
 
 (declare-function slothbar-enabled-p "slothbar" ())
 (declare-function slothbar-refresh-modules "slothbar" (&optional modules bar))
+(declare-function slothbar--background-color "slothbar" ())
+(declare-function slothbar--foreground-color "slothbar" ())
 
 (defgroup slothbar-date nil
   "An Slothbar date module."
@@ -138,6 +141,7 @@ parts).  Nil for either value means not to include it."
 (defcustom slothbar-date-formats
   `((default . ,slothbar-date--default-format)
     (short . ,(slothbar-date--construct-format "%a %e %b." "%H:%M"))
+    (long . ,(slothbar-date--construct-format "%A, %e %B %R" "· %H:%M"))
     (iso . ,(slothbar-date--construct-format "%Y-%m-%d" "%H:%M"))
     (time . ,(slothbar-date--construct-format nil "%H:%M")))
   "Ordered format presets cycled by date-module scroll actions.
@@ -153,7 +157,10 @@ Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
                (:copier nil))
   "A date/time module."
   (format-index 0 :type 'integer)
-  (calendar nil :type 'symbol))
+  (calendar nil :type 'symbol)
+  (calendar-popup nil)
+  (calendar-year nil :type 'integer)
+  (calendar-month nil :type 'integer))
 
 (defun slothbar-date--zone-color ()
   "Decide the seasonal zone color using solar equinox/solstice calculations."
@@ -258,6 +265,223 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
     ((or :scroll-up :scroll-down)
      (slothbar-date--cycle-format m (if (eq action :scroll-up) -1 1)))
     (_ (cl-call-next-method))))
+
+(defun slothbar-date--calendar-cell-width (view)
+  "Return the logical width needed by VIEW's calendar cells.
++Use the widest weekday heading and a two-digit day label so geometry and
++rendering share one cell width."
+  (let* ((weekdays (or (slothbar-calendar-view-weekdays view) []))
+         (labels (append '("00") (append weekdays nil))))
+    (max 18
+         (cl-loop for label in labels
+                  maximize (or (slothbar-menu--text-width label) 0)))))
+
+(defun slothbar-date--calendar-geometry (view)
+  "Return (WIDTH HEIGHT CELL ROW-HEIGHT) for VIEW."
+  (let* ((cell (slothbar-date--calendar-cell-width view))
+         (row-height (max 18 (or slothbar-height 20)))
+         (padding slothbar-menu-padding)
+         (columns (or (slothbar-calendar-view-week-length view) 7))
+         (rows (length (or (slothbar-calendar-view-rows view) nil)))
+         (title-width (or (slothbar-menu--text-width
+                           (or (slothbar-calendar-view-title view) ""))
+                          0))
+         (width (max (+ (* columns cell) (* 2 padding))
+                     (+ title-width (* 2 padding)))))
+    (list width (* row-height (+ 2 rows)) cell row-height)))
+
+(defun slothbar-date--calendar-render (view width height cell row-height)
+  "Render normalized VIEW into a WIDTH x HEIGHT RGBA frame.
+CELL is the day-cell width and ROW-HEIGHT is the row height."
+  (let* ((frame (make-string (* width height 4) 0))
+         (background (or (slothbar--background-color)
+                         (slothbar-color-from-name "#000000")))
+         (foreground (or (slothbar--foreground-color)
+                         (slothbar-color-from-name "#ffffff")))
+         (padding slothbar-menu-padding)
+         (weekdays (vconcat (or (slothbar-calendar-view-weekdays view) [])))
+         (week-start (or (slothbar-calendar-view-week-start view) 0))
+         (columns (or (slothbar-calendar-view-week-length view) 7))
+         (rows (or (slothbar-calendar-view-rows view) nil)))
+    (slothbar-menu--fill frame width height background)
+    (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
+    (slothbar-menu--render-label
+     frame width height
+     (max padding (/ (- width (or (slothbar-menu--text-width
+                                   (or (slothbar-calendar-view-title view) ""))
+                                 0))
+                     2))
+     0
+     (or (slothbar-calendar-view-title view) "")
+     foreground)
+    (slothbar-menu--render-label
+     frame width height
+     (- width padding (or (slothbar-menu--text-width "▶") 0))
+     0 "▶" foreground)
+    (dotimes (col columns)
+      (let ((label (if (> (length weekdays) 0)
+                       (aref weekdays (mod (+ week-start col)
+                                           (length weekdays)))
+                     "")))
+        (slothbar-menu--render-label
+         frame width height
+         (+ padding (* col cell)
+            (max 0 (/ (- cell (or (slothbar-menu--text-width label) 0)) 2)))
+         row-height label foreground)))
+    (cl-loop for row in rows
+             for row-index from 0 do
+             (dotimes (col columns)
+               (let ((day (nth col row)))
+                 (when (numberp day)
+                   (let ((label (number-to-string day)))
+                     (slothbar-menu--render-label
+                      frame width height
+                      (+ padding (* col cell)
+                         (max 0 (/ (- cell
+                                      (or (slothbar-menu--text-width label) 0))
+                                   2)))
+                      (* row-height (+ 2 row-index))
+                      label foreground))))))
+    frame))
+
+(defun slothbar-date--calendar-module-x (m)
+  "Return M's left edge in its bar."
+  (let* ((bar (slothbar-module--bar m))
+         (placement (and bar
+                         (cl-find-if
+                          (lambda (entry) (eq m (cadr entry)))
+                          (slothbar-placements bar)))))
+    (if placement (caar placement) 0)))
+
+(defun slothbar-date--calendar-anchor-x
+    (bar module-x module-width popup-width)
+  "Return popup X for BAR using MODULE-X, MODULE-WIDTH, and POPUP-WIDTH.
+The xdg positioner places the popup's left edge at the anchor x.  Align
+left-side modules by their left edge and right-side modules by their
+right edge."
+  (let ((bar-width (or (slothbar-pixel-width bar) slothbar-width 0)))
+    (if (and (> bar-width 0)
+             (< module-x (/ bar-width 2)))
+        module-x
+      (- (+ module-x module-width) popup-width))))
+
+(defun slothbar-date--calendar-view (m)
+  "Return M's normalized calendar view for its current year/month."
+  (let ((calendar (or (slothbar-date-calendar m) 'gregorian)))
+    (slothbar-calendar-view
+     calendar
+     (or (slothbar-date-calendar-year m) (decoded-time-year (decode-time)))
+     (or (slothbar-date-calendar-month m) (decoded-time-month (decode-time))))))
+
+(defun slothbar-date--calendar-close (m)
+  "Close M's calendar popup."
+  (when-let* ((popup (slothbar-date-calendar-popup m)))
+    (setf (slothbar-popup-done-function popup) nil
+          (slothbar-popup-motion-function popup) nil
+          (slothbar-popup-button-function popup) nil)
+    (slothbar-popup-destroy popup))
+  (setf (slothbar-date-calendar-popup m) nil))
+
+(defun slothbar-date--calendar-refresh (m)
+  "Redraw M's calendar popup for its current month."
+  (when-let* ((popup (slothbar-date-calendar-popup m))
+              (view (slothbar-date--calendar-view m)))
+    (pcase-let* ((`(,width ,height ,cell ,row-height)
+                  (slothbar-date--calendar-geometry view)))
+      (slothbar-popup-present
+       popup (slothbar-date--calendar-render
+              view width height cell row-height)))))
+
+(defun slothbar-date--calendar-cycle (m delta)
+  "Move M's calendar popup by DELTA months."
+  (when-let* ((view (slothbar-date--calendar-view m))
+              (target (if (> delta 0)
+                          (slothbar-calendar-view-next view)
+                        (slothbar-calendar-view-previous view))))
+    (setf (slothbar-date-calendar-year m) (nth 0 target)
+          (slothbar-date-calendar-month m) (nth 1 target))
+    (slothbar-date--calendar-refresh m)
+    t))
+
+(defun slothbar-date--calendar-click (m x y button)
+  "Handle calendar popup BUTTON at X,Y on M."
+  (pcase button
+    ((or :scroll-up :scroll-down)
+     (slothbar-date--calendar-cycle m (if (eq button :scroll-up) -1 1)))
+    ((or :left :right)
+     (when-let* ((view (slothbar-date--calendar-view m)))
+       (pcase-let* ((`(,width _height ,cell ,row-height)
+                     (slothbar-date--calendar-geometry view)))
+         (cond
+          ((< y row-height)
+           (cond
+            ((< x (+ slothbar-menu-padding cell))
+             (slothbar-date--calendar-cycle m -1))
+            ((>= x (- width slothbar-menu-padding cell))
+             (slothbar-date--calendar-cycle m 1))
+            ((eq button :right)
+             (slothbar-date--calendar-close m))))
+          ((eq button :right)
+           (slothbar-date--calendar-close m))))))))
+
+(defun slothbar-date--calendar-open (m _x)
+  "Open M's calendar popup at module-local X."
+  (let ((bar (slothbar-module--bar m)))
+    (unless (and (slothbar-date-calendar-year m)
+                 (slothbar-date-calendar-month m))
+      (let ((decoded (decode-time)))
+        (setf (slothbar-date-calendar-year m) (decoded-time-year decoded)
+              (slothbar-date-calendar-month m) (decoded-time-month decoded))))
+    (let ((view (slothbar-date--calendar-view m)))
+      (unless view
+        (message "Calendar view unavailable for %s"
+                 (or (slothbar-date-calendar m) 'gregorian)))
+      (when (and bar view)
+        (pcase-let* ((`(,width ,height ,cell ,row-height)
+                      (slothbar-date--calendar-geometry view))
+                     (popup (slothbar-popup-create
+                             bar
+                             (slothbar-date--calendar-anchor-x
+                              bar
+                              (slothbar-date--calendar-module-x m)
+                              (max 1 (or (slothbar-module-width m) 0))
+                              width)
+                             (if (slothbar-bottom bar) 0
+                               (slothbar-pixel-height bar))
+                             width height)))
+          (if (not popup)
+              (message "Calendar popups are not supported by this backend")
+            (setf (slothbar-date-calendar-popup m) popup)
+            (setf (slothbar-popup-button-function popup)
+                  (lambda (px py button)
+                    (slothbar-date--calendar-click m px py button))
+                  (slothbar-popup-done-function popup)
+                  (lambda ()
+                    (setf (slothbar-date-calendar-popup m) nil)))
+            (slothbar-popup-present
+                               popup (slothbar-date--calendar-render
+                                      view width height cell row-height))
+            popup))))))
+
+(cl-defmethod slothbar-module-click ((m slothbar-date) x _y button)
+  "Open or close M's calendar popup for a left/right BUTTON at X."
+  (when (memq button '(:left :right))
+    (if (slothbar-date-calendar-popup m)
+        (slothbar-date--calendar-close m)
+      ;; Do not create an xdg popup from inside the pointer dispatch that
+      ;; delivered this click.  Wait until the current event has unwound so
+      ;; the compositor can send the popup configure event.
+      (run-at-time
+       0 nil
+       (lambda ()
+         (condition-case err
+             (slothbar-date--calendar-open m x)
+           (error
+            (slothbar--log-debug* "calendar popup open failed: %S" err))))))))
+
+(cl-defmethod slothbar-module-exit :before ((m slothbar-date))
+  "Close M's calendar popup when the module exits."
+  (slothbar-date--calendar-close m))
 
 (defsubst slothbar-date--format-spec (icon)
   "Build the `format-spec' spec used to generate module text given ICON."
