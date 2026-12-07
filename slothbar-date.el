@@ -141,7 +141,7 @@ parts).  Nil for either value means not to include it."
 (defcustom slothbar-date-formats
   `((default . ,slothbar-date--default-format)
     (short . ,(slothbar-date--construct-format "%a %e %b." "%H:%M"))
-    (long . ,(slothbar-date--construct-format "%A, %e %B %R" "· %H:%M"))
+    (long . ,(slothbar-date--construct-format "%A, %e %B %·" "· %H:%M"))
     (iso . ,(slothbar-date--construct-format "%Y-%m-%d" "%H:%M"))
     (time . ,(slothbar-date--construct-format nil "%H:%M")))
   "Ordered format presets cycled by date-module scroll actions.
@@ -689,7 +689,7 @@ directives fall back to `format-time-string'."
              (case-fold-search nil)
              (pre-formatted
               (replace-regexp-in-string
-               "%\\([-_0^#]?\\)\\([0-9]*\\)\\([a-zA-Z%]\\)"
+               "%\\([-_0^#]?\\)\\([0-9]*\\)\\([^[:blank:][:cntrl:][:digit:]#^-_]\\)"
                (lambda (match)
                  (let* ((flag-str (match-string 1 match))
                         (flag (unless (string-empty-p flag-str) (string-to-char flag-str)))
@@ -1122,6 +1122,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
       (?Y ,y ?0 t 3)
       (?y ,(mod (abs y) 100) ?0 t 2)
       (?R ,(slothbar-calendar-roman-numeral y) nil nil)
+      (?· ,(slothbar-calendar-roman-numeral y) nil nil)
       (?H ,dh ?0 t 2)
       (?k ,dh ?\s t 2)
       (?M ,dm ?0 t 2)
@@ -1161,6 +1162,7 @@ field widths, as well as the following French Republican directives:
     %Y   Republican Era year (1 = 1792 CE)
     %y   Two-digit Republican year within century (00..99)
     %R   Republican year in Roman numerals (e.g., \"CCXXXV\")
+    %·   Republican year in Roman numerals (e.g., \"CCXXXV\")
     %F   ISO-style numeric Republican date (YYYY-MM-DD)
 
   Decimal Time (10-hour day / 100-minute hour / 100-second minute):
@@ -1464,6 +1466,7 @@ ABS-DATE is absolute from gregorian."
       (?O ,hist-y nil t)
       (?E ,era nil nil)
       (?y ,(mod hist-y 100) ?0 t 2)
+      (?· ,(slothbar-calendar-roman-numeral hist-y) nil nil)
       (?C ,(floor y 100) ?0 t 2)
       (?F ,(lambda (f w)
              (format "%s-%02d-%02d"
@@ -1496,6 +1499,7 @@ field widths, as well as the following Julian-specific directives:
   %O   Historical unsigned year without year zero (e.g., 44 for 44 BCE)
   %E   Historical era label (\"CE\" for year >= 1, \"BCE\" for year <= 0)
   %y   Two-digit astronomical year within century (00..99)
+  %·   Roman numeral representation of the astronomical Julian year
   %C   Century number (astronomical year / 100)
   %F   ISO-style numeric Julian date (YYYY-MM-DD, e.g., \"-0043-03-15\")
   %D   Slash-delimited Julian date (MM/DD/YY)
