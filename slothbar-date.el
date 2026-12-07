@@ -193,6 +193,34 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
       time-fn
     slothbar-date-format-time-string-fn))
 
+(defun slothbar-date--first-weekday (year month)
+  "Return the weekday number for the first day of YEAR and MONTH.
+Weekday numbers use 0=Sunday through 6=Saturday."
+  (decoded-time-weekday
+   (decode-time
+    (encode-time (list 0 0 12 1 month year nil nil 0)) 0)))
+
+(defun slothbar-date--month-grid (year month &optional week-start)
+  "Return a 7-column day grid for YEAR and MONTH.
+Each row is a list of day numbers, with nil for leading/trailing
+padding.  WEEK-START is 0 for Sunday (the default) through 6."
+  (let* ((start (or week-start 0))
+         (days (date-days-in-month year month))
+         (offset (mod (- (slothbar-date--first-weekday year month) start) 7))
+         (cells (append (make-list offset nil)
+                        (cl-loop for day from 1 to days collect day)))
+         (padding (mod (- 7 (mod (length cells) 7)) 7)))
+    (setq cells (append cells (make-list padding nil)))
+    (cl-loop for index from 0 below (length cells) by 7
+             collect (cl-subseq cells index (+ index 7)))))
+
+(defun slothbar-date--month-shift (year month delta)
+  "Return (YEAR MONTH) shifted by DELTA months."
+  (let* ((index (+ (* year 12) (1- month) delta))
+         (new-year (floor index 12))
+         (new-month (1+ (mod index 12))))
+    (list new-year new-month)))
+
 (defun slothbar-date-format-format (m)
   "This is the default format-fn that is applied to module M's format."
   (apply (slothbar-date--calendar-string-fn-or-default
@@ -259,12 +287,67 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
   rollover-fn   ; Optional (lambda (time zone) -> adjusted-time)
   resolve-fn    ; (lambda (abs-date decoded time zone) -> alist of (CHAR . VAL))
   format-fn     ; same signature as format-time-string
+  view-fn       ; (lambda (year month) -> calendar view plist)
   )
 
 (defun slothbar-register-calendar (name &rest args)
   "Register calendar NAME with keyword ARGS.
-ARGS are :rollover-fn, :resolve-fn, and :format-fn."
+ARGS are :rollover-fn, :resolve-fn, :format-fn, and :view-fn."
   (puthash name (apply #'make-slothbar-calendar-spec :name name args) slothbar-calendar-registry))
+
+(cl-defstruct (slothbar-calendar-view
+               (:constructor slothbar-calendar-view--make)
+               (:copier nil))
+  "Normalized month view used by calendar popups."
+  title
+  week-length
+  week-start
+  weekdays
+  previous
+  next
+  rows)
+
+(defun slothbar-calendar--normalize-view (view)
+  "Normalize VIEW plist into a `slothbar-calendar-view', or return nil."
+  (when (and (listp view) (plist-get view :rows))
+    (slothbar-calendar-view--make
+     :title (plist-get view :title)
+     :week-length (or (plist-get view :week-length) 7)
+     :week-start (or (plist-get view :week-start) 0)
+     :weekdays (or (plist-get view :weekdays) [] )
+     :previous (plist-get view :previous)
+     :next (plist-get view :next)
+     :rows (plist-get view :rows))))
+
+(defun slothbar-calendar--view-gregorian (year month)
+  "Return a Gregorian month view plist for YEAR and MONTH."
+  (let ((week-start (if (boundp 'calendar-week-start-day)
+                        (or calendar-week-start-day 0)
+                      0)))
+    (list :title (format-time-string
+                  "%B %Y"
+                  (encode-time (list 0 0 12 1 month year nil nil 0))
+                  "UTC")
+          :week-length 7
+          :week-start week-start
+          :weekdays (if (boundp 'calendar-day-abbrev-array)
+                        calendar-day-abbrev-array
+                      ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])
+          :previous (slothbar-date--month-shift year month -1)
+          :next (slothbar-date--month-shift year month 1)
+          :rows (slothbar-date--month-grid year month week-start))))
+
+(defun slothbar-calendar-view (calendar year month)
+  "Return normalized month view for CALENDAR at YEAR and MONTH.
+Return nil when the calendar has no view implementation."
+  (let ((view
+         (if (eq 'gregorian calendar)
+             (slothbar-calendar--view-gregorian year month)
+           (let ((spec (and calendar
+                            (gethash calendar slothbar-calendar-registry))))
+             (when (and spec (slothbar-calendar-spec-view-fn spec))
+               (funcall (slothbar-calendar-spec-view-fn spec) year month))))))
+    (slothbar-calendar--normalize-view view)))
 
 (defun slothbar-calendar-apply-modifiers (val flag width &optional default-pad numeric-p)
   "Apply strftime-style FLAG (-, _, 0, ^, #) and WIDTH to VAL.

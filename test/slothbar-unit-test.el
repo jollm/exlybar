@@ -2442,6 +2442,50 @@
                       (slothbar-calendar-sunset-rollover summer-after tz)
                       tz))))))
 
+(ert-deftest slothbar-unit-date-month-grid ()
+  "Month grids expose Monday/Sunday starts and month arithmetic."
+  (should (equal '((nil nil 1 2 3 4 5)
+                    (6 7 8 9 10 11 12)
+                    (13 14 15 16 17 18 19)
+                    (20 21 22 23 24 25 26)
+                    (27 28 29 30 31 nil nil))
+                 (slothbar-date--month-grid 2026 12 0)))
+  (should (equal '((nil 1 2 3 4 5 6)
+                    (7 8 9 10 11 12 13)
+                    (14 15 16 17 18 19 20)
+                    (21 22 23 24 25 26 27)
+                    (28 29 30 31 nil nil nil))
+                 (slothbar-date--month-grid 2026 12 1)))
+  (should (equal '(2027 1) (slothbar-date--month-shift 2026 12 1)))
+  (should (equal '(2025 12) (slothbar-date--month-shift 2026 1 -1))))
+
+(ert-deftest slothbar-unit-calendar-view-gregorian ()
+  "Gregorian calendar views expose a normalized seven-column grid."
+  (let* ((calendar-week-start-day 0)
+         (view (slothbar-calendar-view 'gregorian 2026 12)))
+    (should (slothbar-calendar-view-p view))
+    (should (string-match-p "2026" (slothbar-calendar-view-title view)))
+    (should (= 7 (slothbar-calendar-view-week-length view)))
+    (should (= 0 (slothbar-calendar-view-week-start view)))
+    (should (= 7 (length (slothbar-calendar-view-weekdays view))))
+    (should (equal '(2026 11) (slothbar-calendar-view-previous view)))
+    (should (equal '(2027 1) (slothbar-calendar-view-next view)))
+    (should (equal (slothbar-date--month-grid 2026 12 0)
+                   (slothbar-calendar-view-rows view))))
+  (should-not (slothbar-calendar-view 'no-such-calendar 2026 12)))
+
+(ert-deftest slothbar-unit-calendar-view-normalize ()
+  "Custom view plists normalize with explicit and default geometry."
+  (let ((view (slothbar-calendar--normalize-view
+               '(:title "Custom" :week-length 10 :week-start 1
+                 :rows ((1 2 3 4 5 6 7 8 9 10))))))
+    (should (slothbar-calendar-view-p view))
+    (should (equal "Custom" (slothbar-calendar-view-title view)))
+    (should (= 10 (slothbar-calendar-view-week-length view)))
+    (should (= 1 (slothbar-calendar-view-week-start view)))
+    (should (equal '((1 2 3 4 5 6 7 8 9 10))
+                   (slothbar-calendar-view-rows view)))))
+
 (ert-deftest slothbar-unit-date-format-presets ()
   "Date scroll actions cycle and wrap format presets per module."
   (let ((m (slothbar-date-create))
