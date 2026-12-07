@@ -333,7 +333,9 @@ GLYPH-HEIGHT and GLYPH-WIDTH determine the number of rows and columns."
 
 (defun slothbar-menu--render-label
     (frame width height row-x row-y text color)
-  "Render WIDTH x HEIGHT TEXT into FRAME at ROW-X, ROW-Y using COLOR."
+  "Blend TEXT into a WIDTH x HEIGHT RGBA FRAME at ROW-X, ROW-Y.
+WIDTH and HEIGHT are frame dimensions used for clipping; they are not
+the text dimensions.  ROW-X and ROW-Y are the text origin."
   (when-let* ((font (slothbar-menu--font))
               (layout (slothbar-module--create-layout
                        text font 0 (slothbar-menu--px) row-x)))
@@ -352,7 +354,7 @@ GLYPH-HEIGHT and GLYPH-WIDTH determine the number of rows and columns."
                           metrics)
                          (glyph-width (round glyph-width))
                          (glyph-height (round glyph-height))
-                         (left (+ row-x (round glyph-x)))
+                         (left (round glyph-x))
                          (top (+ row-y (- (round glyph-y)) (- glyph-height))))
               (slothbar-menu--blend-pixmap
                frame width height left top glyph-width glyph-height
