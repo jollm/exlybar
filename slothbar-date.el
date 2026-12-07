@@ -160,7 +160,8 @@ Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
   (calendar nil :type 'symbol)
   (calendar-popup nil)
   (calendar-year nil :type 'integer)
-  (calendar-month nil :type 'integer))
+  (calendar-month nil :type 'integer)
+  (calendar-context nil :type 'symbol))
 
 (defun slothbar-date--zone-color ()
   "Decide the seasonal zone color using solar equinox/solstice calculations."
@@ -245,7 +246,8 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
                          count))
              (entry (nth index formats))
              (fmt (if (consp (cdr entry)) (cadr entry) (cdr entry)))
-             (calendar (when (consp (cdr entry)) (caddr entry))))
+             (calendar (when (consp (cdr entry)) (caddr entry)))
+             (previous-calendar (slothbar-date-calendar m)))
         (unless (or (null calendar)
                     (slothbar-date--calendar-string-fn calendar))
           (display-warning
@@ -254,6 +256,10 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
               (slothbar-module-format m) fmt
               (slothbar-date-calendar m) calendar
               (slothbar-module-needs-refresh? m) t)
+        (unless (eq previous-calendar calendar)
+          (setf (slothbar-date-calendar-year m) nil
+                (slothbar-date-calendar-month m) nil
+                (slothbar-date-calendar-context m) nil))
         (when (and (slothbar-module--backend m)
                    (slothbar-enabled-p))
           (slothbar-refresh-modules nil (slothbar-module--bar m)))
@@ -268,8 +274,8 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
 
 (defun slothbar-date--calendar-cell-width (view)
   "Return the logical width needed by VIEW's calendar cells.
-+Use the widest weekday heading and a two-digit day label so geometry and
-+rendering share one cell width."
+Use the widest weekday heading and a two-digit day label so geometry and
+rendering share one cell width."
   (let* ((weekdays (or (slothbar-calendar-view-weekdays view) []))
          (labels (append '("00") (append weekdays nil))))
     (max 18
@@ -365,13 +371,29 @@ right edge."
         module-x
       (- (+ module-x module-width) popup-width))))
 
+(defun slothbar-date--calendar-sync (m)
+  "Synchronize M's calendar year/month with its selected calendar.
+Clear stale Gregorian state when the calendar changes."
+  (let* ((calendar (or (slothbar-date-calendar m) 'gregorian))
+         (context (slothbar-date-calendar-context m)))
+    (unless (eq context calendar)
+      (let ((current (slothbar-calendar-current-year-month calendar)))
+        (if current
+            (setf (slothbar-date-calendar-year m) (nth 0 current)
+                  (slothbar-date-calendar-month m) (nth 1 current)
+                  (slothbar-date-calendar-context m) calendar)
+          (setf (slothbar-date-calendar-year m) nil
+                (slothbar-date-calendar-month m) nil
+                (slothbar-date-calendar-context m) nil))))))
+
 (defun slothbar-date--calendar-view (m)
   "Return M's normalized calendar view for its current year/month."
-  (let ((calendar (or (slothbar-date-calendar m) 'gregorian)))
-    (slothbar-calendar-view
-     calendar
-     (or (slothbar-date-calendar-year m) (decoded-time-year (decode-time)))
-     (or (slothbar-date-calendar-month m) (decoded-time-month (decode-time))))))
+  (slothbar-date--calendar-sync m)
+  (let ((calendar (or (slothbar-date-calendar m) 'gregorian))
+        (year (slothbar-date-calendar-year m))
+        (month (slothbar-date-calendar-month m)))
+    (when (and year month)
+      (slothbar-calendar-view calendar year month))))
 
 (defun slothbar-date--calendar-close (m)
   "Close M's calendar popup."
@@ -387,10 +409,22 @@ right edge."
   (when-let* ((popup (slothbar-date-calendar-popup m))
               (view (slothbar-date--calendar-view m)))
     (pcase-let* ((`(,width ,height ,cell ,row-height)
-                  (slothbar-date--calendar-geometry view)))
-      (slothbar-popup-present
-       popup (slothbar-date--calendar-render
-              view width height cell row-height)))))
+                  (slothbar-date--calendar-geometry view))
+                 (popup-width (slothbar-popup-width popup))
+                 (popup-height (slothbar-popup-height popup)))
+      (if (or (> width popup-width)
+              (> height popup-height))
+          ;; A larger month needs a new surface/positioner.  Defer so the
+          ;; popup click event can finish before creating a new xdg popup.
+          (progn
+            (slothbar-date--calendar-close m)
+            (run-at-time 0 nil
+                         (lambda () (slothbar-date--calendar-open m 0))))
+        ;; Render into the existing surface size so a shorter month clears
+        ;; the previous month's trailing rows.
+        (slothbar-popup-present
+         popup (slothbar-date--calendar-render
+                view popup-width popup-height cell row-height))))))
 
 (defun slothbar-date--calendar-cycle (m delta)
   "Move M's calendar popup by DELTA months."
@@ -399,7 +433,9 @@ right edge."
                           (slothbar-calendar-view-next view)
                         (slothbar-calendar-view-previous view))))
     (setf (slothbar-date-calendar-year m) (nth 0 target)
-          (slothbar-date-calendar-month m) (nth 1 target))
+          (slothbar-date-calendar-month m) (nth 1 target)
+          (slothbar-date-calendar-context m)
+          (or (slothbar-date-calendar m) 'gregorian))
     (slothbar-date--calendar-refresh m)
     t))
 
@@ -427,13 +463,7 @@ right edge."
 (defun slothbar-date--calendar-open (m _x)
   "Open M's calendar popup at module-local X."
   (let ((bar (slothbar-module--bar m)))
-    (unless (and (slothbar-date-calendar-year m)
-                 (slothbar-date-calendar-month m))
-      (when-let* ((current
-                   (slothbar-calendar-current-year-month
-                    (or (slothbar-date-calendar m) 'gregorian))))
-        (setf (slothbar-date-calendar-year m) (nth 0 current)
-              (slothbar-date-calendar-month m) (nth 1 current))))
+    (slothbar-date--calendar-sync m)
     (let ((view (slothbar-date--calendar-view m)))
       (unless view
         (message "Calendar view unavailable for %s"
@@ -546,6 +576,17 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
      :next (plist-get view :next)
      :rows (plist-get view :rows))))
 
+(defun slothbar-calendar--grid-from-absolute (first-absolute days week-start)
+  "Return a week grid for DAYS days starting at FIRST-ABSOLUTE.
+WEEK-START is 0 for Sunday through 6 for Saturday."
+  (let* ((offset (mod (- (mod first-absolute 7) week-start) 7))
+         (cells (append (make-list offset nil)
+                        (cl-loop for day from 1 to days collect day)))
+         (padding (mod (- 7 (mod (length cells) 7)) 7)))
+    (setq cells (append cells (make-list padding nil)))
+    (cl-loop for index from 0 below (length cells) by 7
+             collect (cl-subseq cells index (+ index 7)))))
+
 (defun slothbar-calendar--view-gregorian (year month)
   "Return a Gregorian month view plist for YEAR and MONTH."
   (let ((week-start (if (boundp 'calendar-week-start-day)
@@ -566,9 +607,9 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
 
 (defun slothbar-calendar-current-year-month (calendar &optional time zone)
   "Return (YEAR MONTH) for CALENDAR at TIME and ZONE.
-+Use the calendar spec's `current-fn' when present; Gregorian uses
-+`decode-time'.  Return nil when the calendar cannot supply a current
-+year and month."
+Use the calendar spec's `current-fn' when present; Gregorian uses
+`decode-time'.  Return nil when the calendar cannot supply a current
+year and month."
   (let ((time (or time (current-time))))
     (if (or (null calendar) (eq calendar 'gregorian))
         (let ((decoded (decode-time time zone)))
@@ -796,11 +837,80 @@ Any unrecognized directives (such as %H, %M, %S, %T, %Z, or %z) fall back
 to `format-time-string' using the unshifted civil timestamp."
   (slothbar-format-calendar-time-string 'bahai format-string time zone))
 
+(defun slothbar-calendar--bahai-month-name (month)
+  "Return the Bahá’í month name for pseudo-month MONTH.
+Months 1..18 are ordinary months, 19 is Ayyám-i-Há, and 20 is ‘Alá’."
+  (cond
+   ((= month 19) "Ayyám-i-Há")
+   ((= month 20) (aref calendar-bahai-month-name-array 18))
+   (t (aref calendar-bahai-month-name-array (1- month)))))
+
+(defun slothbar-calendar--bahai-month-start (year month)
+  "Return the absolute start date of Bahá’í YEAR and MONTH."
+  (let ((nawruz (calendar-bahai-nawruz year))
+        (ayyam (if (calendar-bahai-leap-year-p year) 5 4)))
+    (cond
+     ((= month 19) (+ nawruz (* 18 19)))
+     ((= month 20) (+ nawruz (* 18 19) ayyam))
+     (t (+ nawruz (* 19 (1- month)))))))
+
+(defun slothbar-calendar--bahai-month-days (year month)
+  "Return the number of days in Bahá’í YEAR and MONTH."
+  (cond ((= month 19) (if (calendar-bahai-leap-year-p year) 5 4))
+        ((= month 20) 19)
+        (t 19)))
+
+(defun slothbar-calendar--bahai-shift (year month delta)
+  "Return Bahá’í (YEAR MONTH) shifted by DELTA pseudo-months."
+  (let ((month (+ month delta)))
+    (cond ((< month 1) (list (1- year) 20))
+          ((> month 20) (list (1+ year) 1))
+          (t (list year month)))))
+
+(defun slothbar-calendar--view-bahai (year month)
+  "Return a Bahá’í month view for YEAR and MONTH."
+  (let ((weekdays
+         (vconcat
+          (mapcar (lambda (name)
+                    (substring name 0 (min 3 (length name))))
+                  (append slothbar-bahai-weekdays nil)))))
+    (list :title (format "%s %d"
+                         (slothbar-calendar--bahai-month-name month)
+                         year)
+          :week-length 7
+          :week-start 6
+          :weekdays weekdays
+          :previous (slothbar-calendar--bahai-shift year month -1)
+          :next (slothbar-calendar--bahai-shift year month 1)
+          :rows (slothbar-calendar--grid-from-absolute
+                 (slothbar-calendar--bahai-month-start year month)
+                 (slothbar-calendar--bahai-month-days year month)
+                 6))))
+
+(defun slothbar-calendar--current-bahai (time zone)
+  "Return the current Bahá’í (YEAR MONTH) for TIME and ZONE."
+  (let* ((rolled (slothbar-calendar-sunset-rollover time zone))
+         (decoded (decode-time rolled zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (bahai (calendar-bahai-from-absolute abs-date))
+         (month (nth 0 bahai))
+         (day (nth 1 bahai))
+         (year (nth 2 bahai)))
+    (list year (cond ((= month 19) (if (<= day 0) 19 20))
+                     (t month)))))
+
 (slothbar-register-calendar
  'bahai
  :rollover-fn #'slothbar-calendar-sunset-rollover
  :resolve-fn #'slothbar-calendar--resolve-bahai
- :format-fn #'slothbar-format-bahai-time-string)
+ :format-fn #'slothbar-format-bahai-time-string
+ :view-fn #'slothbar-calendar--view-bahai
+ :current-fn #'slothbar-calendar--current-bahai)
 
 ;;; Chinese calendar
 

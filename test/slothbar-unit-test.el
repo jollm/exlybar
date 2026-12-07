@@ -2474,6 +2474,54 @@
                    (slothbar-calendar-view-rows view))))
   (should-not (slothbar-calendar-view 'no-such-calendar 2026 12)))
 
+(ert-deftest slothbar-unit-date-calendar-view-bahai-current ()
+  "A Bahá’í popup view starts from the Bahá’í current year, not Gregorian."
+  (let* ((m (slothbar-date-create))
+         (current (slothbar-calendar-current-year-month 'bahai)))
+    (setf (slothbar-date-calendar m) 'bahai)
+    (setf (slothbar-date-calendar-year m) 2026
+          (slothbar-date-calendar-month m) 12
+          (slothbar-date-calendar-context m) 'gregorian)
+    (let ((view (slothbar-date--calendar-view m)))
+      (should (string-match-p (number-to-string (nth 0 current))
+                              (slothbar-calendar-view-title view)))
+      (should-not (string-match-p "2026"
+                                  (slothbar-calendar-view-title view))))
+      (should (eq 'bahai (slothbar-date-calendar-context m)))))
+
+(ert-deftest slothbar-unit-calendar-view-bahai ()
+  "Bahá’í views expose 19-day months, Ayyám-i-Há, and month navigation."
+  (let ((view (slothbar-calendar-view 'bahai 181 1)))
+    (should (string-match-p "Bahá 181" (slothbar-calendar-view-title view)))
+    (should (= 7 (slothbar-calendar-view-week-length view)))
+    (should (= 6 (slothbar-calendar-view-week-start view)))
+    (should (equal '(180 20) (slothbar-calendar-view-previous view)))
+    (should (equal '(181 2) (slothbar-calendar-view-next view)))
+    (should (equal (number-sequence 1 19)
+                   (delq nil (apply #'append
+                                   (slothbar-calendar-view-rows view))))))
+  (let ((view (slothbar-calendar-view 'bahai 181 19)))
+    (should (string-match-p "Ayyám-i-Há 181"
+                            (slothbar-calendar-view-title view)))
+    (should (equal '(181 18) (slothbar-calendar-view-previous view)))
+    (should (equal '(181 20) (slothbar-calendar-view-next view)))
+    (should (memq (length (delq nil (apply #'append
+                                            (slothbar-calendar-view-rows view))))
+                  '(4 5))))
+  (let ((view (slothbar-calendar-view 'bahai 181 20)))
+    (should (string-match-p "181" (slothbar-calendar-view-title view)))
+    (should (equal '(181 19) (slothbar-calendar-view-previous view)))
+    (should (equal '(182 1) (slothbar-calendar-view-next view)))))
+
+(ert-deftest slothbar-unit-calendar-current-bahai ()
+  "Bahá’í current-date resolution maps Ayyám-i-Há and ‘Alá’ to pseudo-months."
+  (should (equal '(181 1)
+                 (slothbar-calendar-current-year-month
+                  'bahai (date-to-time "2024-03-20 12:00:00"))))
+  (should (equal '(180 20)
+                 (slothbar-calendar-current-year-month
+                  'bahai (date-to-time "2024-03-19 12:00:00")))))
+
 (ert-deftest slothbar-unit-calendar-view-normalize ()
   "Custom view plists normalize with explicit and default geometry."
   (let ((view (slothbar-calendar--normalize-view
@@ -2614,7 +2662,15 @@
                               (slothbar-date-format-format m)))
       (slothbar-module-action m :scroll-down nil nil)
       (should (null (slothbar-date-calendar m)))
-      (should (equal "TIME" (slothbar-date-format-format m))))))
+      (should (equal "TIME" (slothbar-date-format-format m)))))
+  (let ((m (slothbar-date-create))
+        (slothbar-date-formats '((bahai . ("%Y" bahai)))))
+    (setf (slothbar-date-calendar-year m) 2026
+          (slothbar-date-calendar-month m) 12)
+    (slothbar-module-action m :scroll-down nil nil)
+    (should (eq 'bahai (slothbar-date-calendar m)))
+    (should (null (slothbar-date-calendar-year m)))
+    (should (null (slothbar-date-calendar-month m)))))
 
 (ert-deftest slothbar-unit-date-invalid-calendar-warning ()
   "An unknown preset calendar warns while cycling, then falls back silently."
