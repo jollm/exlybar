@@ -429,9 +429,11 @@ right edge."
   (let ((bar (slothbar-module--bar m)))
     (unless (and (slothbar-date-calendar-year m)
                  (slothbar-date-calendar-month m))
-      (let ((decoded (decode-time)))
-        (setf (slothbar-date-calendar-year m) (decoded-time-year decoded)
-              (slothbar-date-calendar-month m) (decoded-time-month decoded))))
+      (when-let* ((current
+                   (slothbar-calendar-current-year-month
+                    (or (slothbar-date-calendar m) 'gregorian))))
+        (setf (slothbar-date-calendar-year m) (nth 0 current)
+              (slothbar-date-calendar-month m) (nth 1 current))))
     (let ((view (slothbar-date--calendar-view m)))
       (unless view
         (message "Calendar view unavailable for %s"
@@ -512,11 +514,12 @@ right edge."
   resolve-fn    ; (lambda (abs-date decoded time zone) -> alist of (CHAR . VAL))
   format-fn     ; same signature as format-time-string
   view-fn       ; (lambda (year month) -> calendar view plist)
-  )
+  current-fn)   ; (lambda (time zone) -> (YEAR MONTH))
 
 (defun slothbar-register-calendar (name &rest args)
   "Register calendar NAME with keyword ARGS.
-ARGS are :rollover-fn, :resolve-fn, :format-fn, and :view-fn."
+ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
+:current-fn."
   (puthash name (apply #'make-slothbar-calendar-spec :name name args) slothbar-calendar-registry))
 
 (cl-defstruct (slothbar-calendar-view
@@ -560,6 +563,19 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, and :view-fn."
           :previous (slothbar-date--month-shift year month -1)
           :next (slothbar-date--month-shift year month 1)
           :rows (slothbar-date--month-grid year month week-start))))
+
+(defun slothbar-calendar-current-year-month (calendar &optional time zone)
+  "Return (YEAR MONTH) for CALENDAR at TIME and ZONE.
++Use the calendar spec's `current-fn' when present; Gregorian uses
++`decode-time'.  Return nil when the calendar cannot supply a current
++year and month."
+  (let ((time (or time (current-time))))
+    (if (or (null calendar) (eq calendar 'gregorian))
+        (let ((decoded (decode-time time zone)))
+          (list (decoded-time-year decoded) (decoded-time-month decoded)))
+      (let ((spec (gethash calendar slothbar-calendar-registry)))
+        (when (and spec (slothbar-calendar-spec-current-fn spec))
+          (funcall (slothbar-calendar-spec-current-fn spec) time zone))))))
 
 (defun slothbar-calendar-view (calendar year month)
   "Return normalized month view for CALENDAR at YEAR and MONTH.

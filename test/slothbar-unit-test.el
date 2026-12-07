@@ -2486,6 +2486,23 @@
     (should (equal '((1 2 3 4 5 6 7 8 9 10))
                    (slothbar-calendar-view-rows view)))))
 
+(ert-deftest slothbar-unit-calendar-current-year-month ()
+  "Calendar current-date resolution supports Gregorian and custom specs."
+  (let ((time (date-to-time "2026-12-07 12:00:00")))
+    (should (equal '(2026 12)
+                   (slothbar-calendar-current-year-month 'gregorian time)))
+    (unwind-protect
+        (progn
+          (slothbar-register-calendar
+           'unit-current-calendar
+           :current-fn (lambda (_time _zone) '(42 7)))
+          (should (equal '(42 7)
+                         (slothbar-calendar-current-year-month
+                          'unit-current-calendar time)))
+          (should-not (slothbar-calendar-current-year-month
+                       'no-such-calendar time)))
+      (remhash 'unit-current-calendar slothbar-calendar-registry))))
+
 (ert-deftest slothbar-unit-date-calendar-popup-open ()
   "Opening the date calendar creates a popup and presents the rendered view."
   (let* ((m (slothbar-date-create))
