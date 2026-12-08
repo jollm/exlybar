@@ -1132,6 +1132,25 @@ directives fall back to `format-time-string'."
   (cl-loop for character across (number-to-string number)
            concat (char-to-string (+ #x0660 (- character ?0)))))
 
+(defun slothbar-bahai--number-label (number)
+  "Return NUMBER according to `slothbar-bahai-day-style'."
+  (if (eq slothbar-bahai-day-style 'arabic-indic)
+      (slothbar-bahai--arabic-indic number)
+    (number-to-string number)))
+
+(defun slothbar-bahai--day-rows (rows)
+  "Translate numeric ROWS into the configured Bahá’í day style."
+  (if (eq slothbar-bahai-day-style 'arabic-indic)
+      (mapcar
+       (lambda (row)
+         (mapcar (lambda (day)
+                   (if (numberp day)
+                       (slothbar-bahai--number-label day)
+                     day))
+                 row))
+       rows)
+    rows))
+
 (defun slothbar-calendar--resolve-bahai (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the Bahá’í calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -1246,18 +1265,19 @@ Months 1..18 are ordinary months, 19 is Ayyám-i-Há, and 20 is ‘Alá’."
           (mapcar (lambda (name)
                     (substring name 0 (min 3 (length name))))
                   (append slothbar-bahai-weekdays nil)))))
-    (list :title (format "%s %d"
+    (list :title (format "%s %s"
                          (slothbar-calendar--bahai-month-name month)
-                         year)
+                         (slothbar-bahai--number-label year))
           :week-length 7
           :week-start 6
           :weekdays weekdays
           :previous (slothbar-calendar--bahai-shift year month -1)
           :next (slothbar-calendar--bahai-shift year month 1)
-          :rows (slothbar-calendar--grid-from-absolute
-                 (slothbar-calendar--bahai-month-start year month)
-                 (slothbar-calendar--bahai-month-days year month)
-                 6))))
+          :rows (slothbar-bahai--day-rows
+                 (slothbar-calendar--grid-from-absolute
+                  (slothbar-calendar--bahai-month-start year month)
+                  (slothbar-calendar--bahai-month-days year month)
+                  6)))))
 
 (defun slothbar-calendar--current-bahai (time zone)
   "Return the current Bahá’í (YEAR MONTH) for TIME and ZONE."

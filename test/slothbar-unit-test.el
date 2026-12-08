@@ -3037,6 +3037,17 @@
     (should (equal '(181 19) (slothbar-calendar-view-previous view)))
     (should (equal '(182 1) (slothbar-calendar-view-next view)))))
 
+(ert-deftest slothbar-unit-calendar-bahai-day-style ()
+  "Baha'i views can use Arabic-Indic year and day numerals."
+  (let ((slothbar-bahai-day-style 'arabic-indic))
+    (let ((view (slothbar-calendar-view 'bahai 181 1)))
+      (should (equal "Bahá ١٨١"
+                     (slothbar-calendar-view-title view)))
+      (should (member "١"
+                      (delq nil (apply #'append
+                                      (slothbar-calendar-view-rows view))))))
+    (should (equal "١٨١" (slothbar-bahai--number-label 181)))))
+
 (ert-deftest slothbar-unit-calendar-view-chinese ()
   "Chinese views expose the header, leap months, and lunar day grids."
   (let ((view (slothbar-calendar-view 'chinese 4723 1)))
