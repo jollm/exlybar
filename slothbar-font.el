@@ -102,7 +102,7 @@ treat that as no match."
        (and info (> (length info) 12) (elt info 12))))
    font-name-list))
 
-(defun slothbar-font-map-candidates (&optional candidates)
+(defun slothbar-font-map-candidates (&optional candidates as-list?)
   "Return a vector with file paths to the best matches for CANDIDATES.
 
 CANDIDATES should be a list of lists of font names.  See
@@ -111,14 +111,17 @@ CANDIDATES should be a list of lists of font names.  See
 Typically each element in the result vector would correspond to a color
 code ^f0-^f9.
 
-By default, CANDIDATES is the value of `slothbar-font-candidates'."
+By default, CANDIDATES is the value of `slothbar-font-candidates'.
+When AS-LIST? is non-nil, return a list instead of a vector."
   (cl-loop for f-list in (or candidates slothbar-font-candidates)
            for i = 0 then (1+ i)
-           with font-map = (make-vector 10 nil)
-           do
-           (when-let* ((path (slothbar-font--filename-search f-list)))
-             (aset font-map i path))
-           finally return font-map))
+           for path = (slothbar-font--filename-search f-list)
+           with font-map = (and (not as-list?) (make-vector 10 nil))
+           when (and path (not as-list?))
+           do (aset font-map i path)
+           when (and path as-list?)
+           collect path into font-list
+           finally return (or font-list font-map)))
 
 (defvar slothbar-font--color-code-map
   (make-vector 10 nil)

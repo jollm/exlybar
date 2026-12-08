@@ -2021,6 +2021,23 @@
       (should (equal '((font "/fonts/a") (font "/fonts/b"))
                      (slothbar-menu--fonts))))))
 
+(ert-deftest slothbar-unit-menu-font-chain-group-fallback ()
+  "Menu inheritance skips missing fonts within each canonical group."
+  (let ((slothbar-menu-font-candidates nil)
+        (slothbar-font-candidates '(("missing" "A") ("missing2" "C")))
+        (slothbar-menu--font-path-cache nil)
+        (slothbar-menu--font-chain-cache nil))
+    (cl-letf (((symbol-function 'slothbar-font--filename-search)
+               (lambda (names)
+                 (cl-loop for name in names
+                          when (pcase name
+                                 ("A" "/fonts/a")
+                                 ("C" "/fonts/c")
+                                 (_ nil))
+                          return it))))
+      (should (equal '("/fonts/a" "/fonts/c")
+                     (slothbar-menu--font-paths))))))
+
 (ert-deftest slothbar-unit-menu-font-chain-inherits ()
   "An unset menu chain inherits the flattened canonical candidates."
   (let ((slothbar-menu-font-candidates nil)
@@ -2034,7 +2051,7 @@
                    ("B" "/fonts/b")
                    ("C" "/fonts/c")
                    (_ nil)))))
-      (should (equal '("/fonts/a" "/fonts/b" "/fonts/c")
+      (should (equal '("/fonts/a" "/fonts/c")
                      (slothbar-menu--font-paths))))))
 
 (ert-deftest slothbar-unit-menu-render-fallback-font ()

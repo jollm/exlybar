@@ -34,14 +34,14 @@
 
 (defcustom slothbar-menu-font-candidates nil
   "Ordered font fallback chain for menu text.
-A flat list of font names.  nil inherits a flattened, de-duplicated
-copy of `slothbar-font-candidates'."
+A flat list of font names.  nil inherits the first available font
+from each `slothbar-font-candidates' group, preserving group order."
   :type '(choice (const :tag "Inherit" nil)
                  (repeat string))
   :group 'slothbar)
 
 (defvar slothbar-menu--font-path-cache nil
-  "Cache of (NAMES . PATHS) for the menu font chain.")
+  "Cache of (CANDIDATES . PATHS) for the menu font chain.")
 
 (defvar slothbar-menu--font-chain-cache nil
   "Cache of (PATHS . FONTS) for the menu font chain.")
@@ -110,28 +110,18 @@ Do this only when OPER eq \='set and WHERE is nil."
   (when (and (not where) (eq 'set oper))
     (slothbar-menu--refresh-fonts)))
 
-(defun slothbar-menu--candidate-names ()
-  "Return the ordered, de-duplicated menu font names."
-  (let ((candidates (or slothbar-menu-font-candidates
-                        slothbar-font-candidates)))
-    (delete-dups
-     (cl-loop for candidate in candidates
-              append (if (listp candidate) candidate (list candidate))))))
-
 (defun slothbar-menu--font-paths ()
-  "Return resolved menu font paths in fallback order."
-  (let ((names (slothbar-menu--candidate-names))
+  "Return the first available menu font path from each candidate group."
+  (let ((candidates (or (mapcar #'list slothbar-menu-font-candidates)
+                        slothbar-font-candidates))
         (cache slothbar-menu--font-path-cache))
-    (if (and cache (equal names (car cache)))
+    (if (and cache (equal candidates (car cache)))
         (cdr cache)
       (let ((paths
              (delete-dups
               (delq nil
-                    (mapcar (lambda (name)
-                              (and (stringp name)
-                                   (slothbar-font--filename-search (list name))))
-                            names)))))
-        (setq slothbar-menu--font-path-cache (cons names paths))
+                    (slothbar-font-map-candidates candidates t)))))
+        (setq slothbar-menu--font-path-cache (cons candidates paths))
         paths))))
 
 (defun slothbar-menu--fonts ()
