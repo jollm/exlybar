@@ -32,6 +32,20 @@
   :type 'natnum
   :group 'slothbar)
 
+(defcustom slothbar-menu-font-candidates nil
+  "Ordered font fallback chain for menu text.
+A flat list of font names.  nil inherits a flattened, de-duplicated
+copy of `slothbar-font-candidates'."
+  :type '(choice (const :tag "Inherit" nil)
+                 (repeat string))
+  :group 'slothbar)
+
+(defvar slothbar-menu--font-path-cache nil
+  "Cache of (NAMES . PATHS) for the menu font chain.")
+
+(defvar slothbar-menu--font-chain-cache nil
+  "Cache of (PATHS . FONTS) for the menu font chain.")
+
 (defvar slothbar-menu--active nil
   "The menu popup currently open, if any.")
 
@@ -71,6 +85,40 @@
   shortcut-width
   label-x
   closing)
+
+(defun slothbar-menu--candidate-names ()
+  "Return the ordered, de-duplicated menu font names."
+  (let ((candidates (or slothbar-menu-font-candidates
+                        slothbar-font-candidates)))
+    (delete-dups
+     (cl-loop for candidate in candidates
+              append (if (listp candidate) candidate (list candidate))))))
+
+(defun slothbar-menu--font-paths ()
+  "Return resolved menu font paths in fallback order."
+  (let ((names (slothbar-menu--candidate-names))
+        (cache slothbar-menu--font-path-cache))
+    (if (and cache (equal names (car cache)))
+        (cdr cache)
+      (let ((paths
+             (delete-dups
+              (delq nil
+                    (mapcar (lambda (name)
+                              (and (stringp name)
+                                   (slothbar-font--filename-search (list name))))
+                            names)))))
+        (setq slothbar-menu--font-path-cache (cons names paths))
+        paths))))
+
+(defun slothbar-menu--fonts ()
+  "Return the loaded menu font chain, primary font first."
+  (let ((paths (slothbar-menu--font-paths))
+        (cache slothbar-menu--font-chain-cache))
+    (if (and cache (equal paths (car cache)))
+        (cdr cache)
+      (let ((fonts (mapcar #'fontsloth-load-font paths)))
+        (setq slothbar-menu--font-chain-cache (cons paths fonts))
+        fonts))))
 
 (defun slothbar-menu--font ()
   "Return the primary menu font, or nil."

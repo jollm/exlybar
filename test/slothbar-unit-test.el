@@ -2003,6 +2003,40 @@
                 (list (list 240 0) module)))
     (should (= 240 (slothbar-tray-sni--module-offset module)))))
 
+(ert-deftest slothbar-unit-menu-font-chain ()
+  "Menu font resolution preserves preference order and de-duplicates paths."
+  (let ((slothbar-menu-font-candidates '("A" "B" "A"))
+        (slothbar-menu--font-path-cache nil)
+        (slothbar-menu--font-chain-cache nil))
+    (cl-letf (((symbol-function 'slothbar-font--filename-search)
+               (lambda (names)
+                 (pcase (car names)
+                   ("A" "/fonts/a")
+                   ("B" "/fonts/b")
+                   (_ nil))))
+              ((symbol-function 'fontsloth-load-font)
+               (lambda (path) (list 'font path))))
+      (should (equal '("/fonts/a" "/fonts/b")
+                     (slothbar-menu--font-paths)))
+      (should (equal '((font "/fonts/a") (font "/fonts/b"))
+                     (slothbar-menu--fonts))))))
+
+(ert-deftest slothbar-unit-menu-font-chain-inherits ()
+  "An unset menu chain inherits the flattened canonical candidates."
+  (let ((slothbar-menu-font-candidates nil)
+        (slothbar-font-candidates '(("A" "B") ("C" "A")))
+        (slothbar-menu--font-path-cache nil)
+        (slothbar-menu--font-chain-cache nil))
+    (cl-letf (((symbol-function 'slothbar-font--filename-search)
+               (lambda (names)
+                 (pcase (car names)
+                   ("A" "/fonts/a")
+                   ("B" "/fonts/b")
+                   ("C" "/fonts/c")
+                   (_ nil)))))
+      (should (equal '("/fonts/a" "/fonts/b" "/fonts/c")
+                     (slothbar-menu--font-paths))))))
+
 (ert-deftest slothbar-unit-menu-columns ()
   "Menu rows reserve indicator and shortcut columns."
   (let* ((check (slothbar-dbusmenu-item--make
