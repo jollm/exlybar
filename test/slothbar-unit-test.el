@@ -2128,6 +2128,49 @@
       (slothbar-menu--refresh-fonts)
       (should rebuilt))))
 
+(ert-deftest slothbar-unit-menu-cjk-fallback-integration ()
+  "Menu chain falls back to Maple Mono NF CN for CJK/icon glyphs."
+  (skip-unless (executable-find "fc-match"))
+  (let* ((primary-path
+          (string-trim
+           (shell-command-to-string
+            "fc-match -f '%{file}' 'Cantarell'")))
+         (cjk-path
+          (string-trim
+           (shell-command-to-string
+            "fc-match -f '%{file}' 'Maple Mono NF CN'"))))
+    (skip-unless (and (file-readable-p primary-path)
+                      (file-readable-p cjk-path)))
+    (let ((primary (fontsloth-load-font primary-path :cache 'bypass))
+          (fallback (fontsloth-load-font cjk-path :cache 'bypass))
+          (cjk ?中)
+          (icon #xf015))
+      (skip-unless (and (not (fontsloth-font-has-glyph-p primary cjk))
+                        (fontsloth-font-has-glyph-p fallback cjk)))
+      (let* ((layout (slothbar-module--create-layout-from-fonts
+                      (string cjk) (list primary fallback) 24 0))
+             (positions (fontsloth-layout-output layout)))
+        (should (= 1 (length positions)))
+        (should (= 1 (fontsloth-layout-glyph-position-font-index
+                      (car positions)))))
+      (cl-letf (((symbol-function 'slothbar-menu--fonts)
+                 (lambda () (list primary fallback)))
+                ((symbol-function 'slothbar-menu--px) (lambda () 24)))
+        (should (> (slothbar-menu--text-width (string cjk)) 0))
+        (let ((frame (make-string (* 100 30 4) 0)))
+          (slothbar-menu--render-label
+           frame 100 30 0 0 (string cjk)
+           (slothbar-color-from-name "#ffffff"))
+          (should (cl-loop for i below (length frame) by 4
+                           thereis (> (aref frame (+ i 3)) 0)))))
+      (when (fontsloth-font-has-glyph-p fallback icon)
+        (let* ((layout (slothbar-module--create-layout-from-fonts
+                        (string icon) (list primary fallback) 24 0))
+               (positions (fontsloth-layout-output layout)))
+          (should (= 1 (length positions)))
+          (should (= 1 (fontsloth-layout-glyph-position-font-index
+                        (car positions)))))))))
+
 (ert-deftest slothbar-unit-menu-columns ()
   "Menu rows reserve indicator and shortcut columns."
   (let* ((check (slothbar-dbusmenu-item--make
