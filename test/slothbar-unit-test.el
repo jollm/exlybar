@@ -2760,6 +2760,39 @@
                    (car (delq nil (apply #'append
                                          (slothbar-calendar-view-rows view))))))))
 
+(ert-deftest slothbar-unit-calendar-french-rural ()
+  "French rural day names are exposed through %r."
+  (should (equal "Jour du Chevreuil"
+                 (slothbar-format-french-time-string
+                  "%r" (date-to-time "2026-12-05 12:00:00") nil)))
+  (should (equal "Jour du Cyprès"
+                 (slothbar-format-french-time-string
+                  "%r" (date-to-time "2026-12-07 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-view-french ()
+  "French views use Roman-year/rural headers and décade-width rows."
+  (let ((view (slothbar-calendar-view 'french 2 1)))
+    (should (equal "Vendémiaire II · Jour du Raisin"
+                   (slothbar-calendar-view-title view)))
+    (should (= 10 (slothbar-calendar-view-week-length view)))
+    (should (= 0 (slothbar-calendar-view-week-start view)))
+    (should (equal '(1 13) (slothbar-calendar-view-previous view)))
+    (should (equal '(2 2) (slothbar-calendar-view-next view)))
+    (should (equal (number-sequence 1 30)
+                   (delq nil (apply #'append
+                                   (slothbar-calendar-view-rows view))))))
+  (let ((view (slothbar-calendar-view 'french 3 13)))
+    (should (= 6 (length (delq nil (apply #'append
+                                          (slothbar-calendar-view-rows view))))))
+    (should (equal '(3 12) (slothbar-calendar-view-previous view)))
+    (should (equal '(4 1) (slothbar-calendar-view-next view)))))
+
+(ert-deftest slothbar-unit-calendar-current-french ()
+  "French current-date resolution returns the Republican year and month."
+  (should (equal '(235 3)
+                 (slothbar-calendar-current-year-month
+                  'french (date-to-time "2026-12-07 12:00:00")))))
+
 (ert-deftest slothbar-unit-calendar-ethiopic-geez ()
   "Ethiopic years use Geʿez numerals and %· reflects the Ethiopic year."
   (should (equal "፩" (slothbar-ethiopic-geez-numeral 1)))

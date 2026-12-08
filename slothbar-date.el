@@ -670,6 +670,15 @@ WEEK-START is 0 for Sunday through 6 for Saturday."
     (cl-loop for index from 0 below (length cells) by 7
              collect (cl-subseq cells index (+ index 7)))))
 
+(defun slothbar-calendar--grid-from-days (days week-length)
+  "Return a week grid of DAYS day numbers using WEEK-LENGTH columns."
+  (let* ((cells (append (number-sequence 1 days) nil))
+         (padding (mod (- week-length (mod (length cells) week-length))
+                       week-length)))
+    (setq cells (append cells (make-list padding nil)))
+    (cl-loop for index from 0 below (length cells) by week-length
+             collect (cl-subseq cells index (+ index week-length)))))
+
 (defun slothbar-calendar--view-gregorian (year month)
   "Return a Gregorian month view plist for YEAR and MONTH."
   (let ((week-start (if (boundp 'calendar-week-start-day)
@@ -1611,6 +1620,12 @@ fall back to `format-time-string'."
    "La Fête de l'Opinion" "La Fête des Récompenses" "La Fête de la Révolution"]
   "Names of the 5 or 6 complementary days at the end of the Republican year.")
 
+(defun slothbar-french--rural-name (month day)
+  "Return the rural day name for French MONTH and DAY."
+  (concat "Jour "
+          (aref calendar-french-feasts-array
+                (+ (* 30 (1- month)) (1- day)))))
+
 (defun slothbar-calendar--resolve-french (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the French calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -1624,6 +1639,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
          (mon-full (if (= m 13) "Sansculottides"
                      (aref calendar-french-month-name-array (1- m))))
          (mon-abbr (if (= m 13) "San" (substring mon-full 0 4)))
+         (rural (slothbar-french--rural-name m d))
          (std-secs (+ (* (decoded-time-hour decoded) 3600)
                       (* (decoded-time-minute decoded) 60)
                       (decoded-time-second decoded)))
@@ -1635,6 +1651,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
          (ds (mod tot-dec 100)))
     `((?a ,day-abbr nil nil)
       (?A ,day-full nil nil)
+      (?r ,rural nil nil)
       (?u ,(1+ dec-idx) nil t)
       (?w ,(mod (1+ dec-idx) 10) nil t)
       (?d ,d ?0 t 2)
@@ -1675,6 +1692,7 @@ field widths, as well as the following French Republican directives:
   Date & Décade:
     %A   Full décade day name (Primidi..Décadi, or Sansculottide festival)
     %a   Abbreviated décade day name (Pri..Déc, or SC1..SC6)
+    %r   Rural day name (e.g., Jour du Cyprès)
     %u   Day of décade (1..10, or 1..6 during Sansculottides)
     %w   Zero-based day of décade (1..9 for Primidi..Nonidi, 0 for Décadi)
     %B   Full Republican month name (Vendémiaire..Fructidor, or Sansculottides)
@@ -1705,10 +1723,71 @@ Any unrecognized directives (such as %Z, %z, %s, %n, or %t) fall back
 to `format-time-string'."
   (slothbar-format-calendar-time-string 'french format-string time zone))
 
+(defun slothbar-french--month-start (year month)
+  "Return the absolute start of French MONTH in YEAR."
+  (calendar-french-to-absolute (list month 1 year)))
+
+(defun slothbar-french--month-days (year month)
+  "Return the number of days in French MONTH of YEAR."
+  (calendar-french-last-day-of-month month year))
+
+(defun slothbar-french--shift (year month delta)
+  "Return French (YEAR MONTH) shifted by DELTA months."
+  (let ((month (+ month delta)))
+    (cond ((< month 1) (list (1- year) 13))
+          ((> month 13) (list (1+ year) 1))
+          (t (list year month)))))
+
+(defun slothbar-french--current (time zone)
+  "Return the current French (YEAR MONTH) for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (french (calendar-french-from-absolute abs-date)))
+    (list (nth 2 french) (nth 0 french))))
+
+(defun slothbar-french--view-title (year month)
+  "Return a Roman-year and rural-day title for French YEAR and MONTH."
+  (let* ((today (calendar-french-from-absolute
+                 (calendar-absolute-from-gregorian
+                  (calendar-current-date))))
+         (day (if (and (= year (nth 2 today))
+                       (= month (nth 0 today)))
+                  (nth 1 today)
+                1)))
+    (format "%s %s · %s"
+            (if (= month 13)
+                "Sansculottides"
+              (aref calendar-french-month-name-array (1- month)))
+            (slothbar-calendar-roman-numeral year)
+            (slothbar-french--rural-name month day))))
+
+(defun slothbar-french--view (year month)
+  "Return a French Republican month view for YEAR and MONTH."
+  (let* ((weekdays
+          (vconcat (mapcar (lambda (name)
+                             (substring name 0 (min 3 (length name))))
+                           (append slothbar-french-decade-days nil))))
+         (rows (slothbar-calendar--grid-from-days
+                (slothbar-french--month-days year month) 10)))
+    (list :title (slothbar-french--view-title year month)
+          :week-length 10
+          :week-start 0
+          :weekdays weekdays
+          :previous (slothbar-french--shift year month -1)
+          :next (slothbar-french--shift year month 1)
+          :rows rows)))
+
 (slothbar-register-calendar
  'french
  :resolve-fn #'slothbar-calendar--resolve-french
- :format-fn #'slothbar-format-french-time-string)
+ :format-fn #'slothbar-format-french-time-string
+ :view-fn #'slothbar-french--view
+ :current-fn #'slothbar-french--current)
 
 ;;; Hebrew Calendar
 
