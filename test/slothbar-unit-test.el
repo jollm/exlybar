@@ -3362,6 +3362,17 @@
       (should (equal 1 (slothbar-date-calendar-month m)))
       (should refreshed))))
 
+(ert-deftest slothbar-unit-date-set-current-calendar ()
+  "Interactive calendar values are coerced from strings to symbols."
+  (let ((module (slothbar-date-create)))
+    (cl-letf (((symbol-function 'slothbar-module--find-visible-by-name)
+               (lambda (_name) module)))
+      (slothbar-date-set-current-calendar "julian")
+      (should (eq 'julian (slothbar-date-calendar module)))
+      (should (slothbar-module-needs-refresh? module))
+      (slothbar-date-set-current-calendar 'persian)
+      (should (eq 'persian (slothbar-date-calendar module))))))
+
 (ert-deftest slothbar-unit-date-cycle-current-format ()
   "The interactive date-format command cycles the selected visible module."
   (let ((m (slothbar-date-create))

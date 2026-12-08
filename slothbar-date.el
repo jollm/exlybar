@@ -272,6 +272,23 @@ Interactively, cycle by numeric prefix arg positions (default 1)."
   (when-let* ((m (slothbar-module--find-visible-by-name "date")))
     (slothbar-date--cycle-format m arg)))
 
+(defun slothbar-date-set-current-calendar (calendar)
+  "Set `slothbar-date-calendar' on a visible date module to CALENDAR.
+Interactively, complete from the set of calendars in
+`slothbar-calendar-registry'."
+  (interactive
+   (list (intern (completing-read
+                  "Calendar: "
+                  (mapcar #'symbol-name
+                          (hash-table-keys slothbar-calendar-registry))
+                  nil t))))
+  (let ((calendar (if (symbolp calendar) calendar (intern calendar))))
+    (unless (gethash calendar slothbar-calendar-registry)
+      (user-error "Unknown calendar: %s" calendar))
+    (when-let* ((m (slothbar-module--find-visible-by-name "date")))
+      (setf (slothbar-date-calendar m) calendar
+            (slothbar-module-needs-refresh? m) t))))
+
 (cl-defmethod slothbar-module-action ((m slothbar-date) action _x _y)
   "Cycle date format presets for ACTION on M."
   (pcase action
