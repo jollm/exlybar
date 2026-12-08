@@ -1815,6 +1815,58 @@ to `format-time-string'."
   ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sha"]
   "Short weekday labels for the Hebrew week (or 3-letter Yom/Sha codes).")
 
+(defcustom slothbar-hebrew-day-style 'arabic
+  "How Hebrew calendar popups label days.
+`arabic' uses 1..30; `gematria' uses Hebrew numerals."
+  :type '(choice (const arabic) (const gematria))
+  :group 'slothbar-date)
+
+(defconst slothbar-hebrew-gematria-units
+  ["א" "ב" "ג" "ד" "ה" "ו" "ז" "ח" "ט"])
+(defconst slothbar-hebrew-gematria-tens
+  ["י" "כ" "ל" "מ" "נ" "ס" "ע" "פ" "צ"])
+(defconst slothbar-hebrew-gematria-hundreds
+  ["ק" "ר" "ש"])
+
+(defun slothbar-hebrew--gematria-letters (number)
+  "Return NUMBER as unpunctuated Hebrew Gematria letters."
+  (let ((result ""))
+    (while (>= number 400)
+      (setq result (concat result "ת")
+            number (- number 400)))
+    (when (>= number 100)
+      (setq result (concat result
+                           (aref slothbar-hebrew-gematria-hundreds
+                                 (1- (/ number 100))))
+            number (mod number 100)))
+    (let ((last-two number))
+      (cond
+       ((= last-two 15) (setq result (concat result "טו") number 0))
+       ((= last-two 16) (setq result (concat result "טז") number 0))))
+    (when (>= number 10)
+      (setq result (concat result
+                           (aref slothbar-hebrew-gematria-tens
+                                 (1- (/ number 10))))
+            number (mod number 10)))
+    (when (> number 0)
+      (setq result (concat result
+                           (aref slothbar-hebrew-gematria-units (1- number)))))
+    result))
+
+(defun slothbar-hebrew-gematria (number)
+  "Return NUMBER as punctuated Hebrew Gematria numerals."
+  (let ((letters (slothbar-hebrew--gematria-letters number)))
+    (cond
+     ((string-empty-p letters) "")
+     ((= (length letters) 1) (concat letters "׳"))
+     (t (concat (substring letters 0 (1- (length letters)))
+                "״"
+                (substring letters (1- (length letters))))))))
+
+(defun slothbar-hebrew-gematria-year (year)
+  "Return YEAR as Gematria, omitting the thousands place."
+  (slothbar-hebrew-gematria (mod year 1000)))
+
 (defun slothbar-calendar--resolve-hebrew (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the Hebrew calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -1857,6 +1909,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
       (?Y ,y ?0 t 4)
       (?y ,(mod (abs y) 100) ?0 t 2)
       (?C ,(floor y 100) ?0 t 2)
+      (?· ,(slothbar-hebrew-gematria-year y) nil nil)
       (?F ,(lambda (f w)
              (format "%s-%02d-%02d"
                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
@@ -1890,6 +1943,7 @@ field widths, as well as the following Hebrew-specific directives:
   %Y   Anno Mundi (A.M.) year (1 = 3761 BCE)
   %y   Two-digit year within century (00..99)
   %C   Century number (year / 100)
+  %·   Gematria year, omitting the thousands place
   %F   ISO-style numeric Hebrew date using civil month order (YYYY-MM-DD)
   %D   Slash-delimited Hebrew date using ecclesiastical month (MM/DD/YY)
   %x   Slash-delimited Hebrew date with 4-digit year (MM/DD/YYYY)
@@ -1898,11 +1952,108 @@ Any unrecognized directives (such as %u, %w, %H, %S, %T, %Z, or %z)
 fall back to `format-time-string'."
   (slothbar-format-calendar-time-string 'hebrew format-string time zone))
 
+(defun slothbar-hebrew--month-array (year)
+  "Return the Hebrew month-name array for YEAR."
+  (if (calendar-hebrew-leap-year-p year)
+      calendar-hebrew-month-name-array-leap-year
+    calendar-hebrew-month-name-array-common-year))
+
+(defun slothbar-hebrew--civil-months (year)
+  "Return the ecclesiastical month numbers in civil order for YEAR."
+  (if (calendar-hebrew-leap-year-p year)
+      '(7 8 9 10 11 12 13 1 2 3 4 5 6)
+    '(7 8 9 10 11 12 1 2 3 4 5 6)))
+
+(defun slothbar-hebrew--ecclesiastical-month (year civil)
+  "Return the ecclesiastical month for civil CIVIL in YEAR."
+  (nth (1- civil) (slothbar-hebrew--civil-months year)))
+
+(defun slothbar-hebrew--civil-month (year ecclesiastical)
+  "Return the civil month for ECCLESIASTICAL month in YEAR."
+  (1+ (cl-position ecclesiastical (slothbar-hebrew--civil-months year))))
+
+(defun slothbar-hebrew--month-start (year civil)
+  "Return the absolute start of Hebrew CIVIL month in YEAR."
+  (calendar-hebrew-to-absolute
+   (list (slothbar-hebrew--ecclesiastical-month year civil) 1 year)))
+
+(defun slothbar-hebrew--month-days (year civil)
+  "Return the number of days in Hebrew CIVIL month of YEAR."
+  (calendar-hebrew-last-day-of-month
+   (slothbar-hebrew--ecclesiastical-month year civil) year))
+
+(defun slothbar-hebrew--shift (year civil delta)
+  "Return Hebrew (YEAR CIVIL) shifted by DELTA months."
+  (let* ((months (slothbar-hebrew--civil-months year))
+         (target (+ civil delta)))
+    (cond ((< target 1)
+           (list (1- year) (length (slothbar-hebrew--civil-months (1- year)))))
+          ((> target (length months)) (list (1+ year) 1))
+          (t (list year target)))))
+
+(defun slothbar-hebrew--day-rows (rows)
+  "Translate numeric ROWS into the configured Hebrew day style."
+  (if (eq slothbar-hebrew-day-style 'gematria)
+      (mapcar
+       (lambda (row)
+         (mapcar (lambda (day)
+                   (if (numberp day)
+                       (slothbar-hebrew-gematria day)
+                     day))
+                 row))
+       rows)
+    rows))
+
+(defun slothbar-hebrew--year-label (year)
+  "Return YEAR using the representation selected for Hebrew day cells."
+  (if (eq slothbar-hebrew-day-style 'gematria)
+      (slothbar-hebrew-gematria-year year)
+    (number-to-string year)))
+
+(defun slothbar-hebrew--view (year civil)
+  "Return a right-to-left Hebrew month view for YEAR and CIVIL month."
+  (let* ((weekdays
+          (vconcat (reverse (append slothbar-hebrew-weekdays-abbr nil))))
+         (rows (slothbar-hebrew--day-rows
+                (mapcar #'reverse
+                        (slothbar-calendar--grid-from-absolute
+                         (slothbar-hebrew--month-start year civil)
+                         (slothbar-hebrew--month-days year civil)
+                         0))))
+         (month-name
+          (aref (slothbar-hebrew--month-array year)
+                (1- (slothbar-hebrew--ecclesiastical-month year civil)))))
+    (list :title (format "%s %s" month-name
+                         (slothbar-hebrew--year-label year))
+          :week-length 7
+          :week-start 0
+          :weekdays weekdays
+          :previous (slothbar-hebrew--shift year civil -1)
+          :next (slothbar-hebrew--shift year civil 1)
+          :rows rows)))
+
+(defun slothbar-hebrew--current (time zone)
+  "Return the current Hebrew (YEAR CIVIL-MONTH) for TIME and ZONE."
+  (let* ((rolled (slothbar-calendar-sunset-rollover time zone))
+         (decoded (decode-time rolled zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (hebrew (calendar-hebrew-from-absolute abs-date))
+         (year (nth 2 hebrew))
+         (ecclesiastical (nth 0 hebrew)))
+    (list year (slothbar-hebrew--civil-month year ecclesiastical))))
+
 (slothbar-register-calendar
  'hebrew
  :rollover-fn #'slothbar-calendar-sunset-rollover
  :resolve-fn #'slothbar-calendar--resolve-hebrew
- :format-fn #'slothbar-format-hebrew-time-string)
+ :format-fn #'slothbar-format-hebrew-time-string
+ :view-fn #'slothbar-hebrew--view
+ :current-fn #'slothbar-hebrew--current)
 
 ;;; Islamic Calendar
 

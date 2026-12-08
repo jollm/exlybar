@@ -2395,6 +2395,53 @@
                     "%Y|%02m|%02d|%B|%E"
                     (date-to-time "2025-03-20 12:00:00") nil)))))
 
+(ert-deftest slothbar-unit-calendar-hebrew-gematria ()
+  "Hebrew years and days format with Gematria numerals."
+  (should (equal "ט״ו" (slothbar-hebrew-gematria 15)))
+  (should (equal "ט״ז" (slothbar-hebrew-gematria 16)))
+  (should (equal "תשפ״ו" (slothbar-hebrew-gematria-year 5786)))
+  (should (equal "תשפ״ו"
+                 (slothbar-format-hebrew-time-string
+                  "%·" (date-to-time "2025-09-23 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-view-hebrew ()
+  "Hebrew views use RTL rows and select the year style consistently."
+  (let* ((slothbar-hebrew-day-style 'arabic)
+         (view (slothbar-calendar-view 'hebrew 5786 1)))
+    (should (equal "Tishri 5786"
+                   (slothbar-calendar-view-title view)))
+    (let ((days (delq nil (apply #'append
+                                (slothbar-calendar-view-rows view)))))
+      (should (equal (number-sequence 1 30)
+                     (sort (copy-sequence days) #'<))))
+    (should (equal '(5 4 3 2 1 nil nil)
+                   (car (slothbar-calendar-view-rows view)))))
+  (let* ((slothbar-hebrew-day-style 'gematria)
+         (view (slothbar-calendar-view 'hebrew 5786 1)))
+    (should (equal "Tishri תשפ״ו"
+                   (slothbar-calendar-view-title view)))
+    (should (= 7 (slothbar-calendar-view-week-length view)))
+    (should (= 0 (slothbar-calendar-view-week-start view)))
+    (should (equal "Sha" (aref (slothbar-calendar-view-weekdays view) 0)))
+    (should (equal '(5785 12) (slothbar-calendar-view-previous view)))
+    (should (equal '(5786 2) (slothbar-calendar-view-next view)))
+    (should (= 30 (length (delq nil (apply #'append
+                                           (slothbar-calendar-view-rows view))))))))
+
+(ert-deftest slothbar-unit-calendar-current-hebrew ()
+  "Hebrew current-date resolution returns civil month order."
+  (should (equal '(5786 1)
+                 (slothbar-calendar-current-year-month
+                  'hebrew (date-to-time "2025-09-23 12:00:00")))))
+
+(ert-deftest slothbar-unit-calendar-hebrew-gematria-days ()
+  "The Hebrew view can label day cells with Gematria numerals."
+  (let* ((slothbar-hebrew-day-style 'gematria)
+         (view (slothbar-calendar-view 'hebrew 5786 1)))
+    (should (member "א׳"
+                    (delq nil (apply #'append
+                                    (slothbar-calendar-view-rows view)))))))
+
 (ert-deftest slothbar-unit-calendar-hebrew-dates ()
   "Hebrew dates include Rosh Hashanah and a leap-month year."
   (let ((calendar-latitude nil)
