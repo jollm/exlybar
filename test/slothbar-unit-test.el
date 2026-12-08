@@ -2510,6 +2510,68 @@
                  (slothbar-calendar-current-year-month
                   'islamic (date-to-time "2024-03-11 12:00:00")))))
 
+(ert-deftest slothbar-unit-date-mayan-render ()
+  "Mayan geometry and rendering produce the hero and cycle sections."
+  (let* ((abs (calendar-absolute-from-gregorian '(12 21 2012)))
+         (view (slothbar-calendar-view 'mayan abs 0))
+         (labels nil)
+         (slothbar--bar nil)
+         (slothbar-width 0))
+    (cl-letf (((symbol-function 'slothbar-menu--text-width)
+               (lambda (text) (length (or text ""))))
+              ((symbol-function 'slothbar-menu--fill)
+               (lambda (&rest _) nil))
+              ((symbol-function 'slothbar-menu--render-label)
+               (lambda (_frame _width _height _x _y text _color)
+                 (push text labels)))
+              ((symbol-function 'slothbar--background-color)
+               (lambda () (slothbar-color-from-name "#000000")))
+              ((symbol-function 'slothbar--foreground-color)
+               (lambda () (slothbar-color-from-name "#ffffff"))))
+      (pcase-let* ((`(,width ,height ,cell ,row-height)
+                    (slothbar-date--calendar-geometry view)))
+        (should (> width 0))
+        (should (> height 0))
+        (should (> cell 0))
+        (let ((frame (slothbar-date--calendar-render
+                      view width height cell row-height)))
+          (should (= (length frame) (* width height 4)))))
+      (should (member "Tzolk'in" labels))
+      (should (member "Haab'" labels))
+      (should (member "Long Count 13.0.0.0.0" labels)))))
+
+(ert-deftest slothbar-unit-calendar-mayan-view ()
+  "Mayan views expose the hero, trecena, Haab winal, and Long Count."
+  (let* ((abs (calendar-absolute-from-gregorian '(12 21 2012)))
+         (view (slothbar-calendar-view 'mayan abs 0))
+         (data (slothbar-calendar-view-mayan view)))
+    (should (equal "4 Ahau 3 Kankin"
+                   (slothbar-calendar-view-title view)))
+    (should (= 13 (length (plist-get data :tzolkin))))
+    (should (= 3 (plist-get data :tzolkin-current)))
+    (should (= 20 (length (plist-get data :haab))))
+    (should (= 3 (plist-get data :haab-current)))
+    (should (equal "13.0.0.0.0" (plist-get data :long-count)))
+    (should (equal '(734857 0) (slothbar-calendar-view-previous view)))
+    (should (equal '(734859 0) (slothbar-calendar-view-next view))))
+  (should (equal "𝋭.𝋠.𝋠"
+                 (slothbar-format-mayan-time-string
+                  "%·" (date-to-time "2012-12-21 12:00:00") nil)))
+  (let* ((slothbar-mayan-day-style 'mayan)
+         (abs (calendar-absolute-from-gregorian '(12 21 2012)))
+         (view (slothbar-calendar-view 'mayan abs 0))
+         (data (slothbar-calendar-view-mayan view)))
+    (should (string-match-p "𝋤 Ahau 𝋣 Kankin"
+                            (slothbar-calendar-view-title view)))
+    (should (member "𝋠" (plist-get data :haab)))))
+
+(ert-deftest slothbar-unit-calendar-current-mayan ()
+  "Mayan current-date resolution returns the absolute Mayan day."
+  (let ((abs (calendar-absolute-from-gregorian '(12 21 2012))))
+    (should (equal (list abs 0)
+                   (slothbar-calendar-current-year-month
+                    'mayan (date-to-time "2012-12-21 12:00:00"))))))
+
 (ert-deftest slothbar-unit-calendar-mayan-long-count ()
   "The Mayan Long Count ending the 13th baktun formats correctly."
   (let ((time (date-to-time "2012-12-21 12:00:00")))

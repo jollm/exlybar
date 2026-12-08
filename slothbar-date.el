@@ -354,8 +354,118 @@ rendering share one cell width."
   (+ (* columns cell)
      (* (max 0 (1- columns)) slothbar-date-calendar-column-gap)))
 
-(defun slothbar-date--calendar-geometry (view)
+(defun slothbar-mayan--geometry (view)
+  "Return (WIDTH HEIGHT CELL ROW-HEIGHT) for Mayan VIEW."
+  (let* ((data (slothbar-calendar-view-mayan view))
+         (row-height (max 18 (or slothbar-height 20)))
+         (padding slothbar-menu-padding)
+         (gap slothbar-date-calendar-column-gap)
+         (tzolkin (plist-get data :tzolkin))
+         (haab (plist-get data :haab))
+         (long-count (plist-get data :long-count))
+         (title (or (slothbar-calendar-view-title view) ""))
+         (gutter (slothbar-date--calendar-gutter))
+         (left-width (max (or (slothbar-menu--text-width "Tzolk'in") 0)
+                          (cl-loop for label in tzolkin
+                                   maximize (or (slothbar-menu--text-width label) 0))))
+         (right-cell (max 18
+                          (or (slothbar-menu--text-width "Haab'") 0)
+                          (cl-loop for label in haab
+                                   maximize (or (slothbar-menu--text-width label) 0))))
+         (right-width (+ (* 5 right-cell) (* 4 gap)))
+         (footer (format "Long Count %s" long-count))
+         (bar-width (or (and (boundp 'slothbar--bar) slothbar--bar
+                             (slothbar-pixel-width slothbar--bar))
+                        (and (boundp 'slothbar-width) slothbar-width)
+                        0))
+         (max-width (if (> bar-width 0)
+                        (- bar-width (* 2 padding))
+                      most-positive-fixnum))
+         (desired-width (max (+ padding left-width padding right-width padding)
+                             (+ (or (slothbar-menu--text-width title) 0)
+                                (* 2 gutter))
+                             (+ (or (slothbar-menu--text-width footer) 0)
+                                (* 2 padding))))
+         (width (min desired-width max-width))
+         (available (- width (* 2 gutter)))
+         (title-lines (slothbar-date--calendar-title-lines title available)))
+    (list width (* row-height (+ (length title-lines) 1 13 1))
+          right-cell row-height)))
+
+(defun slothbar-mayan--render (view width height cell row-height)
+  "Render Mayan VIEW into a WIDTH x HEIGHT frame using CELL/ROW-HEIGHT."
+  (let* ((data (slothbar-calendar-view-mayan view))
+         (frame (make-string (* width height 4) 0))
+         (background (or (slothbar--background-color)
+                         (slothbar-color-from-name "#000000")))
+         (foreground (or (slothbar--foreground-color)
+                         (slothbar-color-from-name "#ffffff")))
+         (muted (slothbar-menu--mix-color foreground background 0.45))
+         (padding slothbar-menu-padding)
+         (gap slothbar-date-calendar-column-gap)
+         (gutter (slothbar-date--calendar-gutter))
+         (available (- width (* 2 gutter)))
+         (title-lines (slothbar-date--calendar-title-lines
+                       (or (slothbar-calendar-view-title view) "")
+                       available))
+         (tzolkin (plist-get data :tzolkin))
+         (tz-current (plist-get data :tzolkin-current))
+         (haab (plist-get data :haab))
+         (haab-current (plist-get data :haab-current))
+         (left-width (max (or (slothbar-menu--text-width "Tzolk'in") 0)
+                          (cl-loop for label in tzolkin
+                                   maximize (or (slothbar-menu--text-width label) 0))))
+         (right-x (+ padding left-width padding))
+         (heading-y (* row-height (length title-lines)))
+         (body-y (+ heading-y row-height))
+         (footer-y (+ body-y (* row-height 13))))
+    (slothbar-menu--fill frame width height background)
+    (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
+    (slothbar-menu--render-label
+     frame width height
+     (- width padding (or (slothbar-menu--text-width "▶") 0))
+     0 "▶" foreground)
+    (cl-loop for line in title-lines
+             for line-index from 0 do
+             (slothbar-menu--render-label
+              frame width height
+              (+ gutter
+                 (max 0 (/ (- available (or (slothbar-menu--text-width line) 0))
+                           2)))
+              (* row-height line-index)
+              line foreground))
+    (slothbar-menu--render-label frame width height padding heading-y
+                                 "Tzolk'in" foreground)
+    (slothbar-menu--render-label frame width height right-x heading-y
+                                 "Haab'" foreground)
+    (cl-loop for label in tzolkin
+             for index from 0 do
+             (slothbar-menu--render-label
+              frame width height padding (+ body-y (* row-height index))
+              label (if (= index tz-current) foreground muted)))
+    (cl-loop for label in haab
+             for index from 0 do
+             (let ((row (/ index 5))
+                   (col (mod index 5)))
+               (slothbar-menu--render-label
+                frame width height
+                (+ right-x (* col (+ cell gap))
+                   (max 0 (/ (- cell
+                                (or (slothbar-menu--text-width label) 0))
+                             2)))
+                (+ body-y (* row row-height))
+                label (if (= index haab-current) foreground muted))))
+    (let ((footer (format "Long Count %s" (plist-get data :long-count))))
+      (slothbar-menu--render-label
+       frame width height
+       (max padding (/ (- width (or (slothbar-menu--text-width footer) 0)) 2))
+       footer-y footer muted))
+    frame))
+
+ (defun slothbar-date--calendar-geometry (view)
   "Return (WIDTH HEIGHT CELL ROW-HEIGHT) for VIEW."
+  (if (slothbar-calendar-view-mayan view)
+      (slothbar-mayan--geometry view)
   (let* ((cell (slothbar-date--calendar-cell-width view))
          (row-height (max 18 (or slothbar-height 20)))
          (padding slothbar-menu-padding)
@@ -379,8 +489,7 @@ rendering share one cell width."
          (available (- width (* 2 gutter)))
          (title-lines (slothbar-date--calendar-title-lines title available)))
     (list width (* row-height (+ (length title-lines) 1 rows))
-          cell row-height)))
-
+          cell row-height))))
 (defun slothbar-date--calendar-majority-month (cell-months)
   "Return the most frequent month in CELL-MONTHS; first wins ties."
   (let ((counts nil)
@@ -402,6 +511,8 @@ rendering share one cell width."
 (defun slothbar-date--calendar-render (view width height cell row-height)
   "Render normalized VIEW into a WIDTH x HEIGHT RGBA frame.
 CELL is the day-cell width and ROW-HEIGHT is the row height."
+  (if (slothbar-calendar-view-mayan view)
+      (slothbar-mayan--render view width height cell row-height)
   (let* ((frame (make-string (* width height 4) 0))
          (background (or (slothbar--background-color)
                          (slothbar-color-from-name "#000000")))
@@ -489,8 +600,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                                    2)))
                       (+ weekday-y (* row-height (1+ row-index)))
                       label foreground))))))
-    frame))
-
+    frame)))
 (defun slothbar-date--calendar-module-x (m)
   "Return M's left edge in its bar."
   (let* ((bar (slothbar-module--bar m))
@@ -707,11 +817,14 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
   first-week
   week-count
   week-label-column
-  cell-months)
+  cell-months
+  mayan)
 
 (defun slothbar-calendar--normalize-view (view)
   "Normalize VIEW plist into a `slothbar-calendar-view', or return nil."
-  (when (and (listp view) (plist-get view :rows))
+  (when (and (listp view)
+             (or (plist-get view :rows)
+                 (plist-get view :mayan)))
     (slothbar-calendar-view--make
      :title (plist-get view :title)
      :week-length (or (plist-get view :week-length) 7)
@@ -723,7 +836,8 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
      :first-week (plist-get view :first-week)
      :week-count (plist-get view :week-count)
      :week-label-column (plist-get view :week-label-column)
-     :cell-months (plist-get view :cell-months))))
+     :cell-months (plist-get view :cell-months)
+     :mayan (plist-get view :mayan))))
 
 (defun slothbar-calendar--grid-from-absolute (first-absolute days week-start)
   "Return a week grid for DAYS days starting at FIRST-ABSOLUTE.
@@ -2601,6 +2715,30 @@ or %z) fall back to `format-time-string'."
 
 (require 'cal-mayan)
 
+(defcustom slothbar-mayan-day-style 'arabic
+  "How Mayan calendar popups label numbers.
+`arabic' uses decimal digits; `mayan' uses Mayan bar-and-dot numerals."
+  :type '(choice (const arabic) (const mayan))
+  :group 'slothbar-date)
+
+(defun slothbar-mayan--numeral (number)
+  "Return NUMBER 0..19 as a Mayan numeral glyph."
+  (char-to-string (+ #x1D2E0 number)))
+
+(defun slothbar-mayan--number-label (number)
+  "Return NUMBER using the configured Mayan numeral style."
+  (if (eq slothbar-mayan-day-style 'mayan)
+      (slothbar-mayan--numeral number)
+    (number-to-string number)))
+
+(defun slothbar-mayan--long-count-label (long-count)
+  "Return the first three LONG-COUNT places in Mayan numerals."
+  (mapconcat #'slothbar-mayan--numeral
+             (list (nth 0 long-count)
+                   (nth 1 long-count)
+                   (nth 2 long-count))
+             "."))
+
 (defun slothbar-calendar--resolve-mayan (abs-date _decoded _time _zone)
   "Build `format-time-string'-like spec for the Mayan calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian."
@@ -2628,6 +2766,7 @@ ABS-DATE is absolute from gregorian."
     `(;; Long Count components & composite
       (?L ,lc-str nil nil)
       (?F ,lc-str nil nil)
+      (?· ,(slothbar-mayan--long-count-label lc) nil nil)
       (?C ,baktun ?0 t 2)
       (?K ,katun ?0 t 2)
       (?Y ,tun ?0 t 2)
@@ -2660,6 +2799,7 @@ field widths, as well as the following Mayan-specific directives:
   Long Count:
     %L   Full dot-separated Long Count (e.g., \"13.0.14.2.15\")
     %F   Same as %L
+    %·   Three-place Long Count in Mayan numerals
     %C   Baktun (144,000-day cycle, e.g., \"13\")
     %K   Katun (7,200-day cycle, 00..19)
     %Y   Tun (360-day cycle, 00..19)
@@ -2685,10 +2825,70 @@ Any unrecognized directives (such as %H, %M, %S, %T, %Z, or %z) fall back
 to `format-time-string'."
   (slothbar-format-calendar-time-string 'mayan format-string time zone))
 
+(defun slothbar-mayan--view (abs-date _month)
+  "Return the Mayan cycle view at ABS-DATE."
+  (let* ((long-count (calendar-mayan-long-count-from-absolute abs-date))
+         (lc-str (format "%d.%d.%d.%d.%d"
+                         (nth 0 long-count) (nth 1 long-count)
+                         (nth 2 long-count) (nth 3 long-count)
+                         (nth 4 long-count)))
+         (haab (calendar-mayan-haab-from-absolute abs-date))
+         (h-day (car haab))
+         (h-mon (cdr haab))
+         (h-mon-full (if (= h-mon 19)
+                         "Wayeb'"
+                       (aref calendar-mayan-haab-month-name-array (1- h-mon))))
+         (tzolkin (calendar-mayan-tzolkin-from-absolute abs-date))
+         (t-num (car tzolkin))
+         (t-idx (cdr tzolkin))
+         (t-name (aref calendar-mayan-tzolkin-names-array (1- t-idx)))
+         (trecena-start (- abs-date (1- t-num)))
+         (trecena nil)
+         (haab-count (if (= h-mon 19) 5 20))
+         (haab-days (cl-loop for day below haab-count
+                             collect (slothbar-mayan--number-label day))))
+    (dotimes (offset 13)
+      (let* ((date (+ trecena-start offset))
+             (tz (calendar-mayan-tzolkin-from-absolute date)))
+        (push (format "%s %s"
+                      (slothbar-mayan--number-label (car tz))
+                      (aref calendar-mayan-tzolkin-names-array
+                            (1- (cdr tz))))
+              trecena)))
+    (list :title (format "%s %s %s %s"
+                         (slothbar-mayan--number-label t-num)
+                         t-name
+                         (slothbar-mayan--number-label h-day)
+                         h-mon-full)
+          :week-length 1
+          :week-start 0
+          :weekdays []
+          :rows (list nil)
+          :previous (list (1- abs-date) 0)
+          :next (list (1+ abs-date) 0)
+          :mayan (list :tzolkin (nreverse trecena)
+                       :tzolkin-current (1- t-num)
+                       :haab haab-days
+                       :haab-current h-day
+                       :long-count lc-str))))
+
+(defun slothbar-mayan--current (time zone)
+  "Return the absolute Mayan day for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year)))
+    (list (calendar-absolute-from-gregorian
+           (list (decoded-time-month decoded)
+                 (decoded-time-day decoded)
+                 cal-year))
+          0)))
+
 (slothbar-register-calendar
  'mayan
  :resolve-fn #'slothbar-calendar--resolve-mayan
- :format-fn #'slothbar-format-mayan-time-string)
+ :format-fn #'slothbar-format-mayan-time-string
+ :view-fn #'slothbar-mayan--view
+ :current-fn #'slothbar-mayan--current)
 
 ;;; Persian Calendar
 
