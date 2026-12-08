@@ -2718,6 +2718,48 @@
                    (car (delq nil (apply #'append
                                          (slothbar-calendar-view-rows view))))))))
 
+(ert-deftest slothbar-unit-calendar-coptic-epact ()
+  "Coptic years use Epact numerals and %· reflects the Era of Martyrs."
+  (should (equal "𐋫𐋥" (slothbar-coptic-epact-numeral 25)))
+  (should (equal "𐋡𐋠𐋹𐋭𐋣"
+                 (slothbar-coptic-epact-numeral 1743)))
+  (should (equal "𐋡𐋠𐋹𐋭𐋣"
+                 (slothbar-format-coptic-time-string
+                  "%·" (date-to-time "2026-12-05 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-view-coptic ()
+  "Coptic views expose 30-day months, epagomenal days, and navigation."
+  (let ((view (slothbar-calendar-view 'coptic 1743 3)))
+    (should (string-match-p "Hatur 1743" (slothbar-calendar-view-title view)))
+    (should (= 7 (slothbar-calendar-view-week-length view)))
+    (should (= 0 (slothbar-calendar-view-week-start view)))
+    (should (equal '(1743 2) (slothbar-calendar-view-previous view)))
+    (should (equal '(1743 4) (slothbar-calendar-view-next view)))
+    (should (equal (number-sequence 1 30)
+                   (delq nil (apply #'append
+                                   (slothbar-calendar-view-rows view))))))
+  (let ((view (slothbar-calendar-view 'coptic 1743 13)))
+    (should (string-match-p "al-Nasi 1743"
+                            (slothbar-calendar-view-title view)))
+    (should (equal '(1743 12) (slothbar-calendar-view-previous view)))
+    (should (equal '(1744 1) (slothbar-calendar-view-next view)))
+    (should (= 6 (length (delq nil (apply #'append
+                                          (slothbar-calendar-view-rows view))))))))
+
+(ert-deftest slothbar-unit-calendar-current-coptic ()
+  "Coptic current-date resolution returns the Era of Martyrs year and month."
+  (should (equal '(1743 3)
+                 (slothbar-calendar-current-year-month
+                  'coptic (date-to-time "2026-12-05 12:00:00")))))
+
+(ert-deftest slothbar-unit-calendar-coptic-epact-days ()
+  "The Coptic view can label day cells with Epact numerals."
+  (let* ((slothbar-coptic-day-style 'epact)
+         (view (slothbar-calendar-view 'coptic 1743 3)))
+    (should (equal "𐋡"
+                   (car (delq nil (apply #'append
+                                         (slothbar-calendar-view-rows view))))))))
+
 (ert-deftest slothbar-unit-calendar-current-bahai ()
   "Bahá’í current-date resolution maps Ayyám-i-Há and ‘Alá’ to pseudo-months."
   (should (equal '(181 1)

@@ -1029,7 +1029,7 @@ Months 1..18 are ordinary months, 19 is Ayyám-i-Há, and 20 is ‘Alá’."
 
 (defcustom slothbar-chinese-day-style 'arabic
   "How calendar popups label Chinese lunar days.
-+`arabic' uses 1..30; `hanzi' uses traditional 初一..三十 names."
+`arabic' uses 1..30; `hanzi' uses traditional 初一..三十 names."
   :type '(choice (const arabic) (const hanzi))
   :group 'slothbar-date)
 
@@ -1241,6 +1241,40 @@ to `format-time-string'."
   ["Tkyriaka" "Pesnau" "Pshoment" "Peftoou" "Ptiou" "Psoou" "Psabbaton"]
   "Coptic names for the 7 days of the week, indexed 0=Sunday .. 6=Saturday.")
 
+(defcustom slothbar-coptic-day-style 'arabic
+  "How Coptic calendar popups label days.
+`arabic' uses 1..30; `epact' uses Coptic Epact numerals."
+  :type '(choice (const arabic) (const epact))
+  :group 'slothbar-date)
+
+(defun slothbar-coptic--epact-unit (value)
+  "Return the Coptic Epact character for a units VALUE 1..9."
+  (char-to-string (+ #x102E1 (1- value))))
+
+(defun slothbar-coptic--epact-ten (value)
+  "Return the Coptic Epact character for a tens VALUE 10..90."
+  (char-to-string (+ #x102EA (1- (/ value 10)))))
+
+(defun slothbar-coptic--epact-hundred (value)
+  "Return the Coptic Epact character for a hundreds VALUE 100..900."
+  (char-to-string (+ #x102F3 (1- (/ value 100)))))
+
+(defun slothbar-coptic-epact-numeral (number)
+  "Return NUMBER as Coptic Epact numerals."
+  (let* ((thousands (/ number 1000))
+         (remainder (mod number 1000))
+         (hundreds (* 100 (/ remainder 100)))
+         (rest (mod remainder 100))
+         (tens (* 10 (/ rest 10)))
+         (units (mod rest 10)))
+    (concat
+     (when (> thousands 0)
+       (concat (char-to-string (+ #x102E1 (1- thousands)))
+               (char-to-string #x102E0)))
+     (when (> hundreds 0) (slothbar-coptic--epact-hundred hundreds))
+     (when (> tens 0) (slothbar-coptic--epact-ten tens))
+     (when (> units 0) (slothbar-coptic--epact-unit units)))))
+
 (defun slothbar-calendar--resolve-coptic (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the Coptic calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -1271,6 +1305,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
       (?Y ,y ?0 t 4)
       (?y ,(mod (abs y) 100) ?0 t 2)
       (?C ,(floor y 100) ?0 t 2)
+      (?· ,(slothbar-coptic-epact-numeral y) nil nil)
       (?F ,(lambda (f w)
              (format "%s-%02d-%02d"
                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
@@ -1301,6 +1336,7 @@ field widths, as well as the following Coptic-specific directives:
   %Y   Year in the Era of Martyrs (Anno Martyrum, 1 = 284 CE)
   %y   Two-digit year within century (00..99)
   %C   Century number (year / 100)
+  %·   Year in Coptic Epact numerals
   %F   ISO-style numeric Coptic date (YYYY-MM-DD)
   %D   Slash-delimited Coptic date (MM/DD/YY)
   %x   Slash-delimited Coptic date with 4-digit year (MM/DD/YYYY)
@@ -1309,10 +1345,73 @@ Any unrecognized directives (such as %u, %w, %H, %M, %S, %T, %Z, or %z)
 fall back to `format-time-string'."
   (slothbar-format-calendar-time-string 'coptic format-string time zone))
 
+(defun slothbar-coptic--month-start (year month)
+  "Return the absolute start of Coptic MONTH in YEAR."
+  (calendar-coptic-to-absolute (list month 1 year)))
+
+(defun slothbar-coptic--month-days (year month)
+  "Return the number of days in Coptic MONTH of YEAR."
+  (calendar-coptic-last-day-of-month month year))
+
+(defun slothbar-coptic--shift (year month delta)
+  "Return Coptic (YEAR MONTH) shifted by DELTA months."
+  (let ((month (+ month delta)))
+    (cond ((< month 1) (list (1- year) 13))
+          ((> month 13) (list (1+ year) 1))
+          (t (list year month)))))
+
+(defun slothbar-coptic--day-rows (rows)
+  "Translate numeric ROWS into the configured Coptic day style."
+  (if (eq slothbar-coptic-day-style 'epact)
+      (mapcar
+       (lambda (row)
+         (mapcar (lambda (day)
+                   (if (numberp day)
+                       (slothbar-coptic-epact-numeral day)
+                     day))
+                 row))
+       rows)
+    rows))
+
+(defun slothbar-coptic--view (year month)
+  "Return a Coptic month view for YEAR and MONTH."
+  (let* ((weekdays
+          (vconcat (mapcar (lambda (name)
+                             (substring name 0 (min 3 (length name))))
+                           (append slothbar-coptic-weekdays nil))))
+         (rows (slothbar-coptic--day-rows
+                (slothbar-calendar--grid-from-absolute
+                 (slothbar-coptic--month-start year month)
+                 (slothbar-coptic--month-days year month)
+                 0))))
+    (list :title (format "%s %d"
+                         (aref calendar-coptic-month-name-array (1- month))
+                         year)
+          :week-length 7
+          :week-start 0
+          :weekdays weekdays
+          :previous (slothbar-coptic--shift year month -1)
+          :next (slothbar-coptic--shift year month 1)
+          :rows rows)))
+
+(defun slothbar-coptic--current (time zone)
+  "Return the current Coptic (YEAR MONTH) for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (coptic (calendar-coptic-from-absolute abs-date)))
+    (list (nth 2 coptic) (nth 0 coptic))))
+
 (slothbar-register-calendar
  'coptic
  :resolve-fn #'slothbar-calendar--resolve-coptic
- :format-fn #'slothbar-format-coptic-time-string)
+ :format-fn #'slothbar-format-coptic-time-string
+ :view-fn #'slothbar-coptic--view
+ :current-fn #'slothbar-coptic--current)
 
 ;;; Ethiopic Calendar
 
