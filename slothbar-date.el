@@ -110,6 +110,7 @@ The default is `format-time-string'.  The function provided should take
 the same arguments as `format-time-string'."
   :type '(radio
           (function-item format-time-string)
+          (function-item slothbar-format-gregorian-time-string)
           (function-item slothbar-format-bahai-time-string)
           (function-item slothbar-format-chinese-time-string)
           (function-item slothbar-format-coptic-time-string)
@@ -187,13 +188,12 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
 
 (defsubst slothbar-date--calendar-string-fn (calendar)
   "Return a format-time-string-fn for CALENDAR or nil if none is found."
-  (if (eq 'gregorian calendar) #'format-time-string
-    (when calendar
-      (when-let* ((spec (gethash calendar slothbar-calendar-registry)))
-        (or (slothbar-calendar-spec-format-fn spec)
-            #'(lambda (format-string &optional time zone)
-                (slothbar-format-calendar-time-string
-                 calendar format-string time zone)))))))
+  (when calendar
+    (when-let* ((spec (gethash calendar slothbar-calendar-registry)))
+      (or (slothbar-calendar-spec-format-fn spec)
+          #'(lambda (format-string &optional time zone)
+              (slothbar-format-calendar-time-string
+               calendar format-string time zone))))))
 
 (defun slothbar-date--calendar-string-fn-or-default (calendar)
   "Return a format-time-string-fn for CALENDAR or the default if none is found."
@@ -962,14 +962,11 @@ year and month."
 (defun slothbar-calendar-view (calendar year month)
   "Return normalized month view for CALENDAR at YEAR and MONTH.
 Return nil when the calendar has no view implementation."
-  (let ((view
-         (if (eq 'gregorian calendar)
-             (slothbar-calendar--view-gregorian year month)
-           (let ((spec (and calendar
-                            (gethash calendar slothbar-calendar-registry))))
-             (when (and spec (slothbar-calendar-spec-view-fn spec))
-               (funcall (slothbar-calendar-spec-view-fn spec) year month))))))
-    (slothbar-calendar--normalize-view view)))
+  (let ((spec (and calendar
+                   (gethash calendar slothbar-calendar-registry))))
+    (slothbar-calendar--normalize-view
+     (when (and spec (slothbar-calendar-spec-view-fn spec))
+       (funcall (slothbar-calendar-spec-view-fn spec) year month)))))
 
 (defun slothbar-date--calendar-view (m)
   "Return M's normalized calendar view for its current year/month."
@@ -1063,8 +1060,6 @@ directives fall back to `format-time-string'."
   (let* ((time (or time (current-time)))
          (spec (gethash calendar slothbar-calendar-registry)))
     (cond
-     ((eq calendar 'gregorian)
-      (format-time-string format-string time zone))
      ((not spec)
       (error "Unknown calendar: %s" calendar))
      (t
@@ -2088,6 +2083,35 @@ to `format-time-string'."
  :format-fn #'slothbar-format-french-time-string
  :view-fn #'slothbar-french--view
  :current-fn #'slothbar-french--current)
+
+;;; Gregorian Calendar
+
+(defun slothbar-calendar--resolve-gregorian (abs-date _decoded _time _zone)
+  "Build Gregorian format tokens for ABS-DATE."
+  (let* ((date (calendar-gregorian-from-absolute abs-date))
+         (year (nth 2 date)))
+    `((?· ,(if (> year 0)
+               (slothbar-calendar-roman-numeral year)
+             (number-to-string year))
+         nil nil))))
+
+(defun slothbar-format-gregorian-time-string (format-string &optional time zone)
+  "Format FORMAT-STRING with Gregorian %· as Roman numerals.
+TIME and ZONE have the same meanings as in `format-time-string'."
+  (slothbar-format-calendar-time-string 'gregorian format-string time zone))
+
+(defun slothbar-calendar--current-gregorian (time zone)
+  "Return Gregorian (YEAR MONTH) for TIME and ZONE."
+  (let ((decoded (decode-time time zone)))
+    (list (decoded-time-year decoded)
+          (decoded-time-month decoded))))
+
+(slothbar-register-calendar
+ 'gregorian
+ :resolve-fn #'slothbar-calendar--resolve-gregorian
+ :format-fn #'slothbar-format-gregorian-time-string
+ :view-fn #'slothbar-calendar--view-gregorian
+ :current-fn #'slothbar-calendar--current-gregorian)
 
 ;;; Hebrew Calendar
 

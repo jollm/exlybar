@@ -2976,6 +2976,17 @@
       (should (= 0 slothbar-date--week-start-subscribers))
       (should (= 1 removed)))))
 
+(ert-deftest slothbar-unit-calendar-gregorian-registry ()
+  "Gregorian is a first-class calendar with Roman %· output."
+  (let ((time (date-to-time "2026-12-05 12:00:00")))
+    (should (slothbar-calendar-spec-p
+             (gethash 'gregorian slothbar-calendar-registry)))
+    (should (equal "MMXXVI"
+                   (slothbar-format-gregorian-time-string "%·" time nil)))
+    (should (equal "2026|12|05|MMXXVI"
+                   (slothbar-format-calendar-time-string
+                    'gregorian "%Y|%m|%d|%·" time nil)))))
+
 (ert-deftest slothbar-unit-calendar-view-gregorian ()
   "Gregorian calendar views expose a normalized seven-column grid."
   (let* ((calendar-week-start-day 0)
