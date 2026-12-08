@@ -650,8 +650,40 @@ Clear stale Gregorian state when the calendar changes."
     (when (and year month)
       (slothbar-calendar-view calendar year month))))
 
+(defvar slothbar-date--week-start-subscribers 0
+  "Number of date modules watching `calendar-week-start-day'.")
+
+(defvar slothbar-date--open-modules nil
+  "Date modules with open calendar popups.")
+
+(defun slothbar-date--week-start-changed (_symbol _new operation where)
+  "Refresh open calendars when `calendar-week-start-day' changes.
+OPERATION and WHERE limit this to direct set operations."
+  (when (and (eq operation 'set) (null where))
+    (dolist (module (copy-sequence slothbar-date--open-modules))
+      (run-at-time 0 nil
+                   #'(lambda ()
+                       (slothbar-date--calendar-refresh module))))))
+
+(defun slothbar-date--subscribe-week-start ()
+  "Start watching `calendar-week-start-day' for date popups."
+  (when (zerop slothbar-date--week-start-subscribers)
+    (add-variable-watcher 'calendar-week-start-day
+                          #'slothbar-date--week-start-changed))
+  (cl-incf slothbar-date--week-start-subscribers))
+
+(defun slothbar-date--unsubscribe-week-start ()
+  "Stop watching `calendar-week-start-day' when no date module remains."
+  (setq slothbar-date--week-start-subscribers
+        (max 0 (1- slothbar-date--week-start-subscribers)))
+  (when (zerop slothbar-date--week-start-subscribers)
+    (remove-variable-watcher 'calendar-week-start-day
+                             #'slothbar-date--week-start-changed)))
+
 (defun slothbar-date--calendar-close (m)
   "Close M's calendar popup."
+  (setq slothbar-date--open-modules
+        (delq m slothbar-date--open-modules))
   (when-let* ((popup (slothbar-date-calendar-popup m)))
     (setf (slothbar-popup-done-function popup) nil
           (slothbar-popup-motion-function popup) nil
@@ -739,11 +771,15 @@ Clear stale Gregorian state when the calendar changes."
           (if (not popup)
               (message "Calendar popups are not supported by this backend")
             (setf (slothbar-date-calendar-popup m) popup)
+            (unless (memq m slothbar-date--open-modules)
+              (push m slothbar-date--open-modules))
             (setf (slothbar-popup-button-function popup)
                   (lambda (px py button)
                     (slothbar-date--calendar-click m px py button))
                   (slothbar-popup-done-function popup)
                   (lambda ()
+                    (setq slothbar-date--open-modules
+                          (delq m slothbar-date--open-modules))
                     (setf (slothbar-date-calendar-popup m) nil)))
             (slothbar-popup-present
                                popup (slothbar-date--calendar-render
@@ -768,7 +804,8 @@ Clear stale Gregorian state when the calendar changes."
 
 (cl-defmethod slothbar-module-exit :before ((m slothbar-date))
   "Close M's calendar popup when the module exits."
-  (slothbar-date--calendar-close m))
+  (slothbar-date--calendar-close m)
+  (slothbar-date--unsubscribe-week-start))
 
 (defsubst slothbar-date--format-spec (icon)
   "Build the `format-spec' spec used to generate module text given ICON."
@@ -788,6 +825,7 @@ Clear stale Gregorian state when the calendar changes."
 
 (cl-defmethod slothbar-module-init :before ((m slothbar-date))
   "Set the M's icon and update the text."
+  (slothbar-date--subscribe-week-start)
   (slothbar-module-update-status m))
 
 ;;; 1. Calendar registry & modifier engine
