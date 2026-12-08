@@ -155,6 +155,29 @@ Do this only when OPER eq \='set and WHERE is nil."
                    (or text "") fonts (slothbar-menu--px) 0)))
       (if layout (round (fontsloth-layout-current-pos layout)) 0))))
 
+(defun slothbar-menu--text-height (text)
+  "Return the rendered height of TEXT in the menu font chain."
+  (when-let* ((fonts (slothbar-menu--fonts)))
+    (let ((layout (slothbar-module--create-layout-from-fonts
+                   (or text "") fonts (slothbar-menu--px) 0))
+          (height 0))
+      (when layout
+        (dolist (pos (fontsloth-layout-output layout))
+          (when (fontsloth-layout-glyph-position-p pos)
+            (pcase-let* (((cl-struct fontsloth-layout-glyph-position key) pos)
+                         ((cl-struct fontsloth-layout-glyph-raster-config
+                                     glyph-id px) key)
+                         (font-index
+                          (fontsloth-layout-glyph-position-font-index pos))
+                         (font (nth font-index fonts))
+                         (entry (fontsloth-font-rasterize font glyph-id px)))
+              (when entry
+                (pcase-let* (((cl-struct fontsloth-metrics+pixmap metrics) entry)
+                             ((cl-struct fontsloth-metrics (height glyph-height))
+                              metrics))
+                  (setq height (max height (round glyph-height)))))))))
+      height)))
+
 (defun slothbar-menu--describe-row (row)
   "Return a compact debug description of ROW."
   (let* ((item (slothbar-menu-row-item row))

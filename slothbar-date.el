@@ -539,7 +539,10 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                              (slothbar-date--calendar-majority-month
                               cell-months)))
          (tint-color (slothbar-menu--mix-color foreground background 0.10))
-         (separator-color (slothbar-menu--mix-color foreground background 0.35)))
+         (separator-color (slothbar-menu--mix-color foreground background 0.35))
+         (current-day (slothbar-calendar-view-current-day view))
+         (current-color (slothbar-menu--mix-color foreground background 0.18))
+         (seen 0))
     (slothbar-menu--fill frame width height background)
     (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
     (slothbar-menu--render-label
@@ -590,21 +593,28 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
     (cl-loop for row in rows
              for row-index from 0 do
              (dotimes (col columns)
-               (let ((day (nth col row))
-                     (visual-col (if rtl (- columns 1 col) col)))
+               (let* ((day (nth col row))
+                      (visual-col (if rtl (- columns 1 col) col))
+                      (cell-x (+ grid-x (* visual-col (+ cell gap))))
+                      (cell-y (+ weekday-y (* row-height (1+ row-index)))))
                  (when (or (numberp day) (stringp day))
+                   (cl-incf seen)
+                   (when (and current-day (= seen current-day))
+                     (slothbar-menu--fill-row
+                      frame width cell-x cell-y cell row-height current-color))
                    (let ((label (if (numberp day)
                                     (number-to-string day)
                                   day)))
                      (slothbar-menu--render-label
                       frame width height
-                      (+ grid-x (* visual-col (+ cell gap))
+                      (+ cell-x
                          (max 0 (/ (- cell
                                       (or (slothbar-menu--text-width label) 0))
                                    2)))
-                      (+ weekday-y (* row-height (1+ row-index)))
+                      cell-y
                       label foreground))))))
     frame)))
+
 (defun slothbar-date--calendar-module-x (m)
   "Return M's left edge in its bar."
   (let* ((bar (slothbar-module--bar m))
@@ -640,15 +650,6 @@ Clear stale Gregorian state when the calendar changes."
           (setf (slothbar-date-calendar-year m) nil
                 (slothbar-date-calendar-month m) nil
                 (slothbar-date-calendar-context m) nil))))))
-
-(defun slothbar-date--calendar-view (m)
-  "Return M's normalized calendar view for its current year/month."
-  (slothbar-date--calendar-sync m)
-  (let ((calendar (or (slothbar-date-calendar m) 'gregorian))
-        (year (slothbar-date-calendar-year m))
-        (month (slothbar-date-calendar-month m)))
-    (when (and year month)
-      (slothbar-calendar-view calendar year month))))
 
 (defvar slothbar-date--week-start-subscribers 0
   "Number of date modules watching `calendar-week-start-day'.")
@@ -861,7 +862,8 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
   week-label-column
   cell-months
   mayan
-  rtl)
+  rtl
+  current-day)
 
 (defun slothbar-calendar--normalize-view (view)
   "Normalize VIEW plist into a `slothbar-calendar-view', or return nil."
@@ -881,7 +883,8 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
      :week-label-column (plist-get view :week-label-column)
      :cell-months (plist-get view :cell-months)
      :mayan (plist-get view :mayan)
-     :rtl (plist-get view :rtl))))
+     :rtl (plist-get view :rtl)
+     :current-day (plist-get view :current-day))))
 
 (defun slothbar-calendar--grid-from-absolute (first-absolute days week-start)
   "Return a week grid for DAYS days starting at FIRST-ABSOLUTE.
@@ -950,6 +953,24 @@ Return nil when the calendar has no view implementation."
              (when (and spec (slothbar-calendar-spec-view-fn spec))
                (funcall (slothbar-calendar-spec-view-fn spec) year month))))))
     (slothbar-calendar--normalize-view view)))
+
+(defun slothbar-date--calendar-view (m)
+  "Return M's normalized calendar view for its current year/month."
+  (slothbar-date--calendar-sync m)
+  (let ((calendar (or (slothbar-date-calendar m) 'gregorian))
+        (year (slothbar-date-calendar-year m))
+        (month (slothbar-date-calendar-month m)))
+    (when (and year month)
+      (let ((view (slothbar-calendar-view calendar year month)))
+        (when (and view
+                   (not (memq calendar '(iso mayan)))
+                   (equal (slothbar-calendar-current-year-month calendar)
+                          (list year month)))
+          (let ((day (string-to-number
+                      (slothbar-format-calendar-time-string calendar "%d"))))
+            (when (> day 0)
+              (setf (slothbar-calendar-view-current-day view) day))))
+        view))))
 
 (defun slothbar-calendar-apply-modifiers (val flag width &optional default-pad numeric-p)
   "Apply strftime-style FLAG (-, _, 0, ^, #) and WIDTH to VAL.
