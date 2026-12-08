@@ -2700,6 +2700,17 @@
       (should (equal 1 (slothbar-date-calendar-month m)))
       (should refreshed))))
 
+(ert-deftest slothbar-unit-date-cycle-current-format ()
+  "The interactive date-format command cycles the selected visible module."
+  (let ((m (slothbar-date-create))
+        (step nil))
+    (cl-letf (((symbol-function 'slothbar-module--find-visible-by-name)
+               (lambda (_name) m))
+              ((symbol-function 'slothbar-date--cycle-format)
+               (lambda (_module arg) (setq step arg))))
+      (slothbar-date-cycle-current-format 3)
+      (should (= 3 step)))))
+
 (ert-deftest slothbar-unit-date-format-presets ()
   "Date scroll actions cycle and wrap format presets per module."
   (let ((m (slothbar-date-create))

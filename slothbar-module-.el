@@ -54,6 +54,7 @@
 (require 'slothbar-font)
 (require 'slothbar-log)
 (require 'slothbar-module)
+(require 'slothbar-util)
 
 (cl-defmethod slothbar-module-init ((m slothbar-module))
   "Initialize module M.
@@ -218,6 +219,24 @@ Search every active bar, not just the legacy global module list."
               (when (slothbar-module-p m)
                 (slothbar-module-name m))))
      modules)))
+
+(defun slothbar-module--find-visible-by-name (name)
+  "Find a module by NAME on the output containing `selected-frame'."
+  (let* ((modules (slothbar-module--find-by-name name))
+         (frame (selected-frame))
+         (match
+          (cl-find-if
+           (lambda (m)
+             (let* ((bar (slothbar-module-bar m))
+                    (backend (and bar (slothbar-display-backend bar)))
+                    (output (and bar (slothbar-output bar))))
+               (and backend output
+                    (slothbar--frame-visible-on-output-p
+                     frame
+                     (slothbar-backend-output-name backend output)))))
+           modules)))
+    ;; Bars without a named output (legacy/X) still have a usable instance.
+    (or match (car modules))))
 
 (defun slothbar-module--refresh-all-by-name (module-name)
   "Refresh all instances of modules with names equivalent to MODULE-NAME.

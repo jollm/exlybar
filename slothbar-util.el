@@ -54,6 +54,12 @@
   ;; also, is it possible to get current theme foreground directly?
   (frame-parameter (selected-frame) 'foreground-color))
 
+(defun slothbar--frame-visible-on-output-p (frame output-name)
+  "Return non-nil if FRAME is visible on the monitor named OUTPUT-NAME."
+  (and (eq (frame-visible-p frame) t)
+       (equal (alist-get 'name (frame-monitor-attributes frame))
+              output-name)))
+
 (provide 'slothbar-util)
 
 ;;; slothbar-util.el ends here

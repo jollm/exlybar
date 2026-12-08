@@ -265,6 +265,13 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
           (slothbar-refresh-modules nil (slothbar-module--bar m)))
         t))))
 
+(defun slothbar-date-cycle-current-format (arg)
+  "Cycle `slothbar-date-format' on a visible date module by ARG positions.
+Interactively, cycle by numeric prefix arg positions (default 1)."
+  (interactive "p")
+  (when-let* ((m (slothbar-module--find-visible-by-name "date")))
+    (slothbar-date--cycle-format m arg)))
+
 (cl-defmethod slothbar-module-action ((m slothbar-date) action _x _y)
   "Cycle date format presets for ACTION on M."
   (pcase action
