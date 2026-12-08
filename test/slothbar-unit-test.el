@@ -2965,6 +2965,27 @@
       (should last)
       (should (< last 80)))))
 
+(ert-deftest slothbar-unit-date-calendar-column-gap ()
+  "Column gaps add space between, but not after, calendar columns."
+  (let ((view (slothbar-calendar--normalize-view
+               '(:title "T"
+                 :week-length 7
+                 :week-start 0
+                 :weekdays ["S" "M" "T" "W" "T" "F" "S"]
+                 :rows ((1 2 3 4 5 6 7)))))
+        (slothbar--bar nil)
+        (slothbar-width 0))
+    (cl-letf (((symbol-function 'slothbar-menu--text-width)
+               (lambda (_text) 10)))
+      (let ((slothbar-date-calendar-column-gap 0))
+        (pcase-let* ((`(,plain-width _height ,cell _row-height)
+                      (slothbar-date--calendar-geometry view)))
+          (let ((slothbar-date-calendar-column-gap 2))
+            (pcase-let* ((`(,gapped-width _height _cell _row-height)
+                          (slothbar-date--calendar-geometry view)))
+              (should (= (+ plain-width (* 6 2)) gapped-width))
+              (should (= cell (slothbar-date--calendar-cell-width view))))))))))
+
 (ert-deftest slothbar-unit-date-calendar-anchor-x ()
   "Calendar popups align to the module's left or right edge."
   (let ((bar (slothbar-create :pixel-width 200)))

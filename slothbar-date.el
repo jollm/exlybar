@@ -344,6 +344,16 @@ rendering share one cell width."
                   (slothbar-date--calendar-truncate (caddr best) width))
           (list (slothbar-date--calendar-truncate title width)))))))
 
+(defcustom slothbar-date-calendar-column-gap 2
+  "Pixels between calendar columns."
+  :type 'natnum
+  :group 'slothbar-date)
+
+(defun slothbar-date--calendar-grid-width (cell columns)
+  "Return the grid width for CELL and COLUMNS, including column gaps."
+  (+ (* columns cell)
+     (* (max 0 (1- columns)) slothbar-date-calendar-column-gap)))
+
 (defun slothbar-date--calendar-geometry (view)
   "Return (WIDTH HEIGHT CELL ROW-HEIGHT) for VIEW."
   (let* ((cell (slothbar-date--calendar-cell-width view))
@@ -353,7 +363,8 @@ rendering share one cell width."
          (rows (length (or (slothbar-calendar-view-rows view) nil)))
          (title (or (slothbar-calendar-view-title view) ""))
          (gutter (slothbar-date--calendar-gutter))
-         (grid-width (+ (* columns cell) (* 2 padding)))
+         (grid-width (+ (slothbar-date--calendar-grid-width cell columns)
+                        (* 2 padding)))
          (bar-width (or (and (boundp 'slothbar--bar) slothbar--bar
                              (slothbar-pixel-width slothbar--bar))
                         (and (boundp 'slothbar-width) slothbar-width)
@@ -388,7 +399,9 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          (week-start (or (slothbar-calendar-view-week-start view) 0))
          (columns (or (slothbar-calendar-view-week-length view) 7))
          (rows (or (slothbar-calendar-view-rows view) nil))
-         (grid-x (max padding (floor (- width (* columns cell)) 2)))
+         (gap slothbar-date-calendar-column-gap)
+         (grid-width (slothbar-date--calendar-grid-width cell columns))
+         (grid-x (max padding (floor (- width grid-width) 2)))
          (weekday-y (* row-height (length title-lines))))
     (slothbar-menu--fill frame width height background)
     (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
@@ -412,7 +425,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                      "")))
         (slothbar-menu--render-label
          frame width height
-         (+ grid-x (* col cell)
+         (+ grid-x (* col (+ cell gap))
             (max 0 (/ (- cell (or (slothbar-menu--text-width label) 0)) 2)))
          weekday-y label foreground)))
     (cl-loop for row in rows
@@ -425,7 +438,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                                   day)))
                      (slothbar-menu--render-label
                       frame width height
-                      (+ grid-x (* col cell)
+                      (+ grid-x (* col (+ cell gap))
                          (max 0 (/ (- cell
                                       (or (slothbar-menu--text-width label) 0))
                                    2)))
