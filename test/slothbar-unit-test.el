@@ -2555,6 +2555,30 @@
                     (delq nil (apply #'append
                                     (slothbar-calendar-view-rows view)))))))
 
+(ert-deftest slothbar-unit-calendar-julian-bissextile ()
+  "Julian bissextile numbering repeats 24 and shifts later days."
+  (should (= 24 (slothbar-julian--bissextile-day 2024 2 24)))
+  (should (= 24 (slothbar-julian--bissextile-day 2024 2 25)))
+  (should (= 25 (slothbar-julian--bissextile-day 2024 2 26)))
+  (should (= 28 (slothbar-julian--bissextile-day 2024 2 29)))
+  (should (= 25 (slothbar-julian--bissextile-day 2023 2 25)))
+  (dolist (case '(("2024-03-08" "24|24")
+                  ("2024-03-09" "25|24")
+                  ("2024-03-10" "26|25")
+                  ("2024-03-13" "29|28")))
+    (should (equal (cadr case)
+                   (slothbar-format-julian-time-string
+                    "%d|%f"
+                    (date-to-time (concat (car case) " 12:00:00"))
+                    nil))))
+  (let* ((slothbar-julian-bissextile-display t)
+         (view (slothbar-calendar-view 'julian 2024 2))
+         (days (delq nil (apply #'append
+                                (slothbar-calendar-view-rows view)))))
+    (should (= 29 (length days)))
+    (should (= 2 (cl-count 24 days)))
+    (should-not (memq 29 days))))
+
 (ert-deftest slothbar-unit-calendar-julian-leap ()
   "Julian February has 29 days in years divisible by four."
   (let ((view (slothbar-calendar-view 'julian 2024 2)))

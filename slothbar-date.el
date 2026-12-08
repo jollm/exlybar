@@ -2424,6 +2424,17 @@ years always use signed Arabic numbers."
   :type '(choice (const arabic) (const roman))
   :group 'slothbar-date)
 
+(defcustom slothbar-julian-bissextile-display nil
+  "Whether Julian views use historical bissextile February numbering."
+  :type 'boolean
+  :group 'slothbar-date)
+
+(defun slothbar-julian--bissextile-day (year month day)
+  "Return DAY using Julian bissextile numbering for YEAR and MONTH."
+  (if (and (= month 2) (zerop (% year 4)) (> day 24))
+      (if (= day 25) 24 (1- day))
+    day))
+
 (defun slothbar-julian--number-label (number)
   "Return NUMBER using the configured Julian numeral style."
   (if (and (eq slothbar-julian-day-style 'roman) (> number 0))
@@ -2450,9 +2461,11 @@ ABS-DATE is absolute from gregorian."
          (mon-full (aref calendar-month-name-array (1- m)))
          (mon-abbr (aref calendar-month-abbrev-array (1- m)))
          (era (if (> y 0) "CE" "BCE"))
-         (hist-y (if (> y 0) y (- 1 y))))
+         (hist-y (if (> y 0) y (- 1 y)))
+         (bissextile (slothbar-julian--bissextile-day y m d)))
     `((?d ,d ?0 t 2)
       (?e ,d ?\s t 2)
+      (?f ,bissextile ?0 t 2)
       (?j ,doy ?0 t 3)
       (?b ,mon-abbr nil nil)
       (?h ,mon-abbr nil nil)
@@ -2490,6 +2503,7 @@ field widths, as well as the following Julian-specific directives:
   %m   Month number (01..12)
   %d   Zero-padded day of month (01..31)
   %e   Space-padded day of month ( 1..31)
+  %f   Bissextile-numbered day (leap February repeats 24)
   %j   Day of the Julian year (001..366)
   %Y   Astronomical Julian year (includes year 0; e.g., -0043 for 44 BCE)
   %O   Historical unsigned year without year zero (e.g., 44 for 44 BCE)
@@ -2516,18 +2530,32 @@ or %z) fall back to `format-time-string'."
           ((> month 12) (list (1+ year) 1))
           (t (list year month)))))
 
-(defun slothbar-julian--day-rows (rows)
-  "Translate numeric ROWS into the configured Julian numeral style."
-  (if (eq slothbar-julian-day-style 'roman)
-      (mapcar
-       (lambda (row)
-         (mapcar (lambda (day)
-                   (if (numberp day)
-                       (slothbar-julian--number-label day)
-                     day))
-                 row))
-       rows)
-    rows))
+(defun slothbar-julian--day-rows (year month rows)
+  "Translate ROWS for YEAR and MONTH into the configured Julian style."
+  (let ((rows
+         (if (and slothbar-julian-bissextile-display
+                  (= month 2)
+                  (zerop (% year 4)))
+             (mapcar
+              (lambda (row)
+                (mapcar (lambda (day)
+                          (if (numberp day)
+                              (slothbar-julian--bissextile-day
+                               year month day)
+                            day))
+                        row))
+              rows)
+           rows)))
+    (if (eq slothbar-julian-day-style 'roman)
+        (mapcar
+         (lambda (row)
+           (mapcar (lambda (day)
+                     (if (numberp day)
+                         (slothbar-julian--number-label day)
+                       day))
+                   row))
+         rows)
+      rows)))
 
 (defun slothbar-julian--view (year month)
   "Return a Julian month view for YEAR and MONTH."
@@ -2535,6 +2563,7 @@ or %z) fall back to `format-time-string'."
                        calendar-day-abbrev-array
                      ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"]))
          (rows (slothbar-julian--day-rows
+                year month
                 (slothbar-calendar--grid-from-absolute
                  (slothbar-julian--month-start year month)
                  (slothbar-julian--month-days year month)
