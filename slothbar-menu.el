@@ -86,6 +86,30 @@ copy of `slothbar-font-candidates'."
   label-x
   closing)
 
+(defun slothbar-menu--invalidate-font-cache ()
+  "Drop cached menu font paths and font objects."
+  (setq slothbar-menu--font-path-cache nil
+        slothbar-menu--font-chain-cache nil))
+
+(defun slothbar-menu--refresh-fonts ()
+  "Invalidate menu fonts and rebuild the open menu with the new chain."
+  (slothbar-menu--invalidate-font-cache)
+  (when (slothbar-menu-active-p)
+    (run-at-time
+     0 nil
+     (lambda ()
+       (when (slothbar-menu-active-p)
+         (let ((menu slothbar-menu--active))
+           (if (slothbar-menu-dbusmenu menu)
+               (slothbar-menu--rebuild menu)
+             (slothbar-menu-close menu))))))))
+
+(defun slothbar-menu--watch-font-config (_ _nval oper where)
+  "Refresh menu fonts when a font-related configuration changes.
+Do this only when OPER eq \='set and WHERE is nil."
+  (when (and (not where) (eq 'set oper))
+    (slothbar-menu--refresh-fonts)))
+
 (defun slothbar-menu--candidate-names ()
   "Return the ordered, de-duplicated menu font names."
   (let ((candidates (or slothbar-menu-font-candidates
@@ -562,33 +586,38 @@ the text dimensions.  ROW-X and ROW-Y are the text origin."
      (lambda ()
        (run-at-time 0 nil (lambda () (slothbar-menu--refresh menu)))))))
 
+(defun slothbar-menu--rebuild (menu)
+  "Rebuild MENU from its current dbusmenu tree and replace its popup."
+  (let* ((dbusmenu (slothbar-menu-dbusmenu menu))
+         (parent (slothbar-menu-parent menu))
+         (root (slothbar-menu-root menu))
+         (item (and parent dbusmenu
+                    (slothbar-dbusmenu-find-item
+                     dbusmenu (slothbar-dbusmenu-item-id root))))
+         (replacement
+          (if parent
+              (and item
+                   (slothbar-menu-create
+                    item parent
+                    (slothbar-menu--display-label
+                     (slothbar-dbusmenu-item-label item))
+                    dbusmenu))
+            (and dbusmenu (slothbar-menu-create dbusmenu)))))
+    (when replacement
+      (let ((bar (slothbar-menu-anchor-bar menu))
+            (x (slothbar-menu-anchor-x menu))
+            (y (slothbar-menu-anchor-y menu)))
+        (slothbar-menu--hide menu)
+        (slothbar-menu--show-deferred replacement bar x y))
+      t)))
+
 (defun slothbar-menu--refresh (menu)
   "Rebuild active MENU from its current dbusmenu tree."
   (when (and (slothbar-menu-popup menu)
              (not (slothbar-menu-closing menu))
              (slothbar-menu-dbusmenu menu)
              (slothbar-dbusmenu-refresh (slothbar-menu-dbusmenu menu)))
-    (let* ((dbusmenu (slothbar-menu-dbusmenu menu))
-           (parent (slothbar-menu-parent menu))
-           (root (slothbar-menu-root menu))
-           (item (and parent
-                      (slothbar-dbusmenu-find-item
-                       dbusmenu (slothbar-dbusmenu-item-id root))))
-           (replacement
-            (if parent
-                (and item
-                     (slothbar-menu-create
-                      item parent
-                      (slothbar-menu--display-label
-                       (slothbar-dbusmenu-item-label item))
-                      dbusmenu))
-              (slothbar-menu-create dbusmenu))))
-      (when replacement
-        (let ((bar (slothbar-menu-anchor-bar menu))
-              (x (slothbar-menu-anchor-x menu))
-              (y (slothbar-menu-anchor-y menu)))
-          (slothbar-menu--hide menu)
-          (slothbar-menu--show-deferred replacement bar x y))))))
+    (slothbar-menu--rebuild menu)))
 
 (defun slothbar-menu--show-deferred (menu bar x y)
   "Show MENU at X, Y above BAR after pointer dispatch has finished."
@@ -686,6 +715,13 @@ Return the `slothbar-popup' or nil."
       (slothbar-menu--watch menu)
       (slothbar-popup-present popup frame)
       popup)))
+
+(add-variable-watcher 'slothbar-menu-font-candidates
+                      #'slothbar-menu--watch-font-config)
+(add-variable-watcher 'slothbar-font-candidates
+                      #'slothbar-menu--watch-font-config)
+(add-variable-watcher 'slothbar-font-px-scale
+                      #'slothbar-menu--watch-font-config)
 
 (provide 'slothbar-menu)
 ;;; slothbar-menu.el ends here

@@ -2058,6 +2058,35 @@
        (make-string (* 20 20 4) 0) 20 20 0 0 "x" nil))
     (should (eq 'fallback used-font))))
 
+(ert-deftest slothbar-unit-menu-font-config-invalidation ()
+  "Changing menu font configuration clears caches and requests refresh."
+  (let ((slothbar-menu--font-path-cache '(names . paths))
+        (slothbar-menu--font-chain-cache '(paths . fonts))
+        (refreshed nil))
+    (cl-letf (((symbol-function 'slothbar-menu--refresh-fonts)
+               (lambda () (setq refreshed t))))
+      (slothbar-menu--watch-font-config
+       'slothbar-menu-font-candidates '("Font") 'set nil)
+      (should refreshed)))
+  (let ((slothbar-menu--font-path-cache '(names . paths))
+        (slothbar-menu--font-chain-cache '(paths . fonts)))
+    (slothbar-menu--invalidate-font-cache)
+    (should-not slothbar-menu--font-path-cache)
+    (should-not slothbar-menu--font-chain-cache)))
+
+(ert-deftest slothbar-unit-menu-font-refresh-active ()
+  "Changing menu fonts rebuilds an open menu with the new chain."
+  (let* ((menu (slothbar-menu--make
+                :popup 'popup :dbusmenu 'dbusmenu))
+         (slothbar-menu--active menu)
+         (rebuilt nil))
+    (cl-letf (((symbol-function 'slothbar-menu--rebuild)
+               (lambda (_menu) (setq rebuilt t)))
+              ((symbol-function 'run-at-time)
+               (lambda (_delay _repeat function) (funcall function))))
+      (slothbar-menu--refresh-fonts)
+      (should rebuilt))))
+
 (ert-deftest slothbar-unit-menu-columns ()
   "Menu rows reserve indicator and shortcut columns."
   (let* ((check (slothbar-dbusmenu-item--make
