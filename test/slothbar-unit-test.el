@@ -2486,7 +2486,8 @@
                    (slothbar-calendar-view-title view)))
     (should (= 7 (slothbar-calendar-view-week-length view)))
     (should (= 0 (slothbar-calendar-view-week-start view)))
-    (should (equal "Sab" (aref (slothbar-calendar-view-weekdays view) 0)))
+    (should (slothbar-calendar-view-rtl view))
+    (should (equal "Aha" (aref (slothbar-calendar-view-weekdays view) 0)))
     (should (equal '(1445 8) (slothbar-calendar-view-previous view)))
     (should (equal '(1445 10) (slothbar-calendar-view-next view)))
     (should (equal (number-sequence 1 30)
@@ -2494,7 +2495,7 @@
                           (delq nil (apply #'append
                                           (slothbar-calendar-view-rows view))))
                          #'<)))
-    (should (equal '(6 5 4 3 2 1 nil)
+    (should (equal '(nil 1 2 3 4 5 6)
                    (car (slothbar-calendar-view-rows view)))))
   (let* ((slothbar-islamic-day-style 'arabic-indic)
          (view (slothbar-calendar-view 'islamic 1445 9)))
@@ -2503,6 +2504,21 @@
     (should (member "١"
                     (delq nil (apply #'append
                                     (slothbar-calendar-view-rows view)))))))
+
+(ert-deftest slothbar-unit-calendar-week-start-preference ()
+  "Julian and Islamic views honor a non-Sunday week start."
+  (let* ((calendar-week-start-day 6)
+         (view (slothbar-calendar-view 'islamic 1445 9)))
+    (should (= 6 (slothbar-calendar-view-week-start view)))
+    (should (equal "Sab" (aref (slothbar-calendar-view-weekdays view) 6)))
+    (should (equal '(nil nil 1 2 3 4 5)
+                   (car (slothbar-calendar-view-rows view)))))
+  (let* ((calendar-week-start-day 1)
+         (view (slothbar-calendar-view 'julian 2026 1)))
+    (should (= 1 (slothbar-calendar-view-week-start view)))
+    (should (equal "Mon" (aref (slothbar-calendar-view-weekdays view) 1)))
+    (should (equal '(nil nil 1 2 3 4 5)
+                   (car (slothbar-calendar-view-rows view))))))
 
 (ert-deftest slothbar-unit-calendar-current-islamic ()
   "Islamic current-date resolution returns the Hijri year and month."
@@ -2922,6 +2938,13 @@
     (should (equal '(2026 11) (slothbar-calendar-view-previous view)))
     (should (equal '(2027 1) (slothbar-calendar-view-next view)))
     (should (equal (slothbar-date--month-grid 2026 12 0)
+                   (slothbar-calendar-view-rows view))))
+  (let* ((calendar-week-start-day 1)
+         (view (slothbar-calendar-view 'gregorian 2026 12)))
+    (should (= 1 (slothbar-calendar-view-week-start view)))
+    (should (equal "Mon"
+                   (aref (slothbar-calendar-view-weekdays view) 1)))
+    (should (equal (slothbar-date--month-grid 2026 12 1)
                    (slothbar-calendar-view-rows view))))
   (should-not (slothbar-calendar-view 'no-such-calendar 2026 12)))
 

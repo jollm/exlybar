@@ -865,11 +865,16 @@ WEEK-START is 0 for Sunday through 6 for Saturday."
     (cl-loop for index from 0 below (length cells) by week-length
              collect (cl-subseq cells index (+ index week-length)))))
 
+(defun slothbar-calendar--preferred-week-start ()
+  "Return `calendar-week-start-day' clamped to 0..6, or Sunday."
+  (let ((start (if (boundp 'calendar-week-start-day)
+                   calendar-week-start-day
+                 0)))
+    (if (and (integerp start) (<= 0 start) (< start 7)) start 0)))
+
 (defun slothbar-calendar--view-gregorian (year month)
   "Return a Gregorian month view plist for YEAR and MONTH."
-  (let ((week-start (if (boundp 'calendar-week-start-day)
-                        (or calendar-week-start-day 0)
-                      0)))
+  (let ((week-start (slothbar-calendar--preferred-week-start)))
     (list :title (format-time-string
                   "%B %Y"
                   (encode-time (list 0 0 12 1 month year nil nil 0))
@@ -2359,27 +2364,27 @@ fall back to `format-time-string'."
     rows))
 
 (defun slothbar-islamic--view (year month)
-  "Return an Islamic month view for YEAR and MONTH."
-  (let* ((weekdays
+  "Return a right-to-left Islamic month view for YEAR and MONTH."
+  (let* ((week-start (slothbar-calendar--preferred-week-start))
+         (weekdays
           (vconcat
-           (reverse
-            (mapcar (lambda (name)
-                      (substring (replace-regexp-in-string
-                                  "\\`Al-" "" name)
-                                 0 (min 3 (length name))))
-                    (append slothbar-islamic-weekdays nil)))))
+           (mapcar (lambda (name)
+                     (substring (replace-regexp-in-string
+                                 "\\`Al-" "" name)
+                                0 (min 3 (length name))))
+                   (append slothbar-islamic-weekdays nil))))
          (rows (slothbar-islamic--day-rows
-                (mapcar #'reverse
-                        (slothbar-calendar--grid-from-absolute
-                         (slothbar-islamic--month-start year month)
-                         (slothbar-islamic--month-days year month)
-                         0)))))
+                (slothbar-calendar--grid-from-absolute
+                 (slothbar-islamic--month-start year month)
+                 (slothbar-islamic--month-days year month)
+                 week-start))))
     (list :title (format "%s %s"
                          (aref calendar-islamic-month-name-array (1- month))
                          (slothbar-islamic--year-label year))
           :week-length 7
-          :week-start 0
+          :week-start week-start
           :weekdays weekdays
+          :rtl t
           :previous (slothbar-islamic--shift year month -1)
           :next (slothbar-islamic--shift year month 1)
           :rows rows)))
@@ -2679,7 +2684,8 @@ or %z) fall back to `format-time-string'."
 
 (defun slothbar-julian--view (year month)
   "Return a Julian month view for YEAR and MONTH."
-  (let* ((weekdays (if (boundp 'calendar-day-abbrev-array)
+  (let* ((week-start (slothbar-calendar--preferred-week-start))
+         (weekdays (if (boundp 'calendar-day-abbrev-array)
                        calendar-day-abbrev-array
                      ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"]))
          (rows (slothbar-julian--day-rows
@@ -2687,12 +2693,12 @@ or %z) fall back to `format-time-string'."
                 (slothbar-calendar--grid-from-absolute
                  (slothbar-julian--month-start year month)
                  (slothbar-julian--month-days year month)
-                 0))))
+                 week-start))))
     (list :title (format "%s %s"
                          (aref calendar-month-name-array (1- month))
                          (slothbar-julian--number-label year))
           :week-length 7
-          :week-start 0
+          :week-start week-start
           :weekdays weekdays
           :previous (slothbar-julian--shift year month -1)
           :next (slothbar-julian--shift year month 1)
