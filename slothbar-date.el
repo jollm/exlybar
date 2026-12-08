@@ -1394,12 +1394,12 @@ to `format-time-string'."
   (let* ((start (slothbar-chinese--month-start year month))
          (days (slothbar-chinese--month-days year month))
          (rows (slothbar-chinese--day-rows
-                (slothbar-calendar--grid-from-absolute start days 0)))
+                (slothbar-calendar--grid-from-absolute start days 1)))
          (previous (slothbar-chinese--shift year month -1))
          (next (slothbar-chinese--shift year month 1)))
     (list :title (slothbar-chinese--header year month)
           :week-length 7
-          :week-start 0
+          :week-start 1
           :weekdays (if (boundp 'calendar-day-abbrev-array)
                         calendar-day-abbrev-array
                       ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])

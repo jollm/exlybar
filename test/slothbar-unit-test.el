@@ -2971,6 +2971,9 @@
     (should (string-match-p "78/43" (slothbar-calendar-view-title view)))
     (should (string-match-p "正月" (slothbar-calendar-view-title view)))
     (should (string-match-p "M1" (slothbar-calendar-view-title view)))
+    (should (= 1 (slothbar-calendar-view-week-start view)))
+    (should (equal "Mon"
+                   (aref (slothbar-calendar-view-weekdays view) 1)))
     (should (equal '(4722 12) (slothbar-calendar-view-previous view)))
     (should (equal '(4723 2) (slothbar-calendar-view-next view)))
     (should (equal (number-sequence 1 30)
