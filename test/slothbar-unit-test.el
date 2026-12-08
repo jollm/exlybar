@@ -2534,6 +2534,42 @@
                   "%Y|%02m|%02d|%B"
                   (date-to-time "2025-03-20 12:00:00") nil))))
 
+(ert-deftest slothbar-unit-calendar-julian-roman ()
+  "Julian Roman style applies to the header year and day cells."
+  (let ((slothbar-julian-day-style 'roman))
+    (should (equal "XXIX" (slothbar-julian--number-label 29)))
+    (should (equal "MMXXVI" (slothbar-julian--number-label 2026)))
+    (should (equal "-1" (slothbar-julian--number-label -1))))
+  (let ((view (slothbar-calendar-view 'julian 2026 1)))
+    (should (equal "January 2026" (slothbar-calendar-view-title view)))
+    (should (equal '(2025 12) (slothbar-calendar-view-previous view)))
+    (should (equal '(2026 2) (slothbar-calendar-view-next view)))
+    (should (equal (number-sequence 1 31)
+                   (delq nil (apply #'append
+                                   (slothbar-calendar-view-rows view))))))
+  (let* ((slothbar-julian-day-style 'roman)
+         (view (slothbar-calendar-view 'julian 2026 1)))
+    (should (equal "January MMXXVI"
+                   (slothbar-calendar-view-title view)))
+    (should (member "I"
+                    (delq nil (apply #'append
+                                    (slothbar-calendar-view-rows view)))))))
+
+(ert-deftest slothbar-unit-calendar-julian-leap ()
+  "Julian February has 29 days in years divisible by four."
+  (let ((view (slothbar-calendar-view 'julian 2024 2)))
+    (should (= 29 (length (delq nil (apply #'append
+                                          (slothbar-calendar-view-rows view)))))))
+  (let ((view (slothbar-calendar-view 'julian 2023 2)))
+    (should (= 28 (length (delq nil (apply #'append
+                                          (slothbar-calendar-view-rows view))))))))
+
+(ert-deftest slothbar-unit-calendar-current-julian ()
+  "Julian current-date resolution returns the Julian year and month."
+  (should (equal '(2026 11)
+                 (slothbar-calendar-current-year-month
+                  'julian (date-to-time "2026-12-05 12:00:00")))))
+
 (ert-deftest slothbar-unit-calendar-julian-bce ()
   "Julian formatting handles proleptic BCE years."
   (let ((year-1bce

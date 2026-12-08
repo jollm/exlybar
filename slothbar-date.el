@@ -2417,6 +2417,27 @@ fall back to `format-time-string'."
 
 (require 'cal-julian)
 
+(defcustom slothbar-julian-day-style 'arabic
+  "How Julian calendar popups label days and years.
+`arabic' uses ASCII digits; `roman' uses Roman numerals.  Non-positive
+years always use signed Arabic numbers."
+  :type '(choice (const arabic) (const roman))
+  :group 'slothbar-date)
+
+(defun slothbar-julian--number-label (number)
+  "Return NUMBER using the configured Julian numeral style."
+  (if (and (eq slothbar-julian-day-style 'roman) (> number 0))
+      (slothbar-calendar-roman-numeral number)
+    (number-to-string number)))
+
+(defun slothbar-julian--month-days (year month)
+  "Return the number of days in Julian MONTH of YEAR."
+  (if (and (= month 2) (zerop (% year 4)))
+      29
+    (aref [31 28 31 30 31 30 31
+           31 30 31 30 31]
+          (1- month))))
+
 (defun slothbar-calendar--resolve-julian (abs-date _decoded _time _zone)
   "Build `format-time-string'-like spec for the Julian calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian."
@@ -2484,10 +2505,68 @@ Any unrecognized directives (such as %A, %a, %u, %w, %H, %M, %S, %T, %Z,
 or %z) fall back to `format-time-string'."
   (slothbar-format-calendar-time-string 'julian format-string time zone))
 
+(defun slothbar-julian--month-start (year month)
+  "Return the absolute start of Julian MONTH in YEAR."
+  (calendar-julian-to-absolute (list month 1 year)))
+
+(defun slothbar-julian--shift (year month delta)
+  "Return Julian (YEAR MONTH) shifted by DELTA months."
+  (let ((month (+ month delta)))
+    (cond ((< month 1) (list (1- year) 12))
+          ((> month 12) (list (1+ year) 1))
+          (t (list year month)))))
+
+(defun slothbar-julian--day-rows (rows)
+  "Translate numeric ROWS into the configured Julian numeral style."
+  (if (eq slothbar-julian-day-style 'roman)
+      (mapcar
+       (lambda (row)
+         (mapcar (lambda (day)
+                   (if (numberp day)
+                       (slothbar-julian--number-label day)
+                     day))
+                 row))
+       rows)
+    rows))
+
+(defun slothbar-julian--view (year month)
+  "Return a Julian month view for YEAR and MONTH."
+  (let* ((weekdays (if (boundp 'calendar-day-abbrev-array)
+                       calendar-day-abbrev-array
+                     ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"]))
+         (rows (slothbar-julian--day-rows
+                (slothbar-calendar--grid-from-absolute
+                 (slothbar-julian--month-start year month)
+                 (slothbar-julian--month-days year month)
+                 0))))
+    (list :title (format "%s %s"
+                         (aref calendar-month-name-array (1- month))
+                         (slothbar-julian--number-label year))
+          :week-length 7
+          :week-start 0
+          :weekdays weekdays
+          :previous (slothbar-julian--shift year month -1)
+          :next (slothbar-julian--shift year month 1)
+          :rows rows)))
+
+(defun slothbar-julian--current (time zone)
+  "Return the current Julian (YEAR MONTH) for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (julian (calendar-julian-from-absolute abs-date)))
+    (list (nth 2 julian) (nth 0 julian))))
+
 (slothbar-register-calendar
  'julian
  :resolve-fn #'slothbar-calendar--resolve-julian
- :format-fn #'slothbar-format-julian-time-string)
+ :format-fn #'slothbar-format-julian-time-string
+ :view-fn #'slothbar-julian--view
+ :current-fn #'slothbar-julian--current)
 
 ;;; Mayan Calendar
 
