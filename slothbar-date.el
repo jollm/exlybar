@@ -1121,6 +1121,17 @@ directives fall back to `format-time-string'."
 (defconst slothbar-bahai-weekdays
   ["Jamál" "Kamál" "Fiḍál" "’Idál" "Istijlál" "Istiqlál" "Jalál"])
 
+(defcustom slothbar-bahai-day-style 'arabic
+  "How Bahá’í calendar popups label days and years.
+`arabic' uses ASCII digits; `arabic-indic' uses Arabic-Indic digits."
+  :type '(choice (const arabic) (const arabic-indic))
+  :group 'slothbar-date)
+
+(defun slothbar-bahai--arabic-indic (number)
+  "Return NUMBER using Arabic-Indic digits."
+  (cl-loop for character across (number-to-string number)
+           concat (char-to-string (+ #x0660 (- character ?0)))))
+
 (defun slothbar-calendar--resolve-bahai (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the Bahá’í calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -1152,6 +1163,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
       (?m ,m ?0 t 2)
       (?Y ,y ?0 t 3)
       (?y ,(mod (abs y) 100) ?0 t 2)
+      (?· ,(slothbar-bahai--arabic-indic y) nil nil)
       (?V ,vahid ?0 t 2)
       (?K ,kull nil t)
       (?F ,(lambda (f w)
@@ -1188,6 +1200,7 @@ field widths, as well as the following Bahá’í-specific directives:
   %j   Day of the Bahá’í year counting from Naw-Rúz (001..366)
   %Y   Year of the Bahá’í Era (B.E., 1 = 1844 CE)
   %y   Two-digit year within century (00..99)
+  %·   Year in Arabic-Indic digits
   %V   Váḥid 19-year cycle number (01..19)
   %K   Kull-i-Shay’ 361-year cycle number (e.g., \"1\")
   %F   ISO-style numeric Bahá’í date (YYY-MM-DD)
@@ -2509,6 +2522,7 @@ ABS-DATE is absolute from gregorian."
       (?d ,d nil t)
       (?G ,y ?0 t 4)
       (?Y ,y ?0 t 4)
+      (?· ,y ?0 t 4)
       (?g ,(mod (abs y) 100) ?0 t 2)
       (?y ,(mod (abs y) 100) ?0 t 2)
       (?C ,(floor y 100) ?0 t 2)
@@ -2528,6 +2542,7 @@ field widths, as well as the following ISO week-date directives:
 
   %G   4-digit ISO week-numbering year (e.g., \"2026\")
   %Y   Same as %G
+  %·   Same as %G
   %g   2-digit ISO week-numbering year (00..99)
   %y   Same as %g
   %C   Century number (ISO year / 100)
