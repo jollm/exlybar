@@ -529,6 +529,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          (week-start (or (slothbar-calendar-view-week-start view) 0))
          (columns (or (slothbar-calendar-view-week-length view) 7))
          (rows (or (slothbar-calendar-view-rows view) nil))
+         (rtl (slothbar-calendar-view-rtl view))
          (gap slothbar-date-calendar-column-gap)
          (grid-width (slothbar-date--calendar-grid-width cell columns))
          (grid-x (max padding (floor (- width grid-width) 2)))
@@ -576,26 +577,28 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                     (+ weekday-y (* row-height (1+ row-index)))
                     1 row-height separator-color)))))
     (dotimes (col columns)
-      (let ((label (if (> (length weekdays) 0)
-                       (aref weekdays (mod (+ week-start col)
-                                           (length weekdays)))
-                     "")))
+      (let* ((visual-col (if rtl (- columns 1 col) col))
+             (label (if (> (length weekdays) 0)
+                        (aref weekdays (mod (+ week-start col)
+                                            (length weekdays)))
+                      "")))
         (slothbar-menu--render-label
          frame width height
-         (+ grid-x (* col (+ cell gap))
+         (+ grid-x (* visual-col (+ cell gap))
             (max 0 (/ (- cell (or (slothbar-menu--text-width label) 0)) 2)))
          weekday-y label foreground)))
     (cl-loop for row in rows
              for row-index from 0 do
              (dotimes (col columns)
-               (let ((day (nth col row)))
+               (let ((day (nth col row))
+                     (visual-col (if rtl (- columns 1 col) col)))
                  (when (or (numberp day) (stringp day))
                    (let ((label (if (numberp day)
                                     (number-to-string day)
                                   day)))
                      (slothbar-menu--render-label
                       frame width height
-                      (+ grid-x (* col (+ cell gap))
+                      (+ grid-x (* visual-col (+ cell gap))
                          (max 0 (/ (- cell
                                       (or (slothbar-menu--text-width label) 0))
                                    2)))
@@ -819,7 +822,8 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
   week-count
   week-label-column
   cell-months
-  mayan)
+  mayan
+  rtl)
 
 (defun slothbar-calendar--normalize-view (view)
   "Normalize VIEW plist into a `slothbar-calendar-view', or return nil."
@@ -838,7 +842,8 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
      :week-count (plist-get view :week-count)
      :week-label-column (plist-get view :week-label-column)
      :cell-months (plist-get view :cell-months)
-     :mayan (plist-get view :mayan))))
+     :mayan (plist-get view :mayan)
+     :rtl (plist-get view :rtl))))
 
 (defun slothbar-calendar--grid-from-absolute (first-absolute days week-start)
   "Return a week grid for DAYS days starting at FIRST-ABSOLUTE.
@@ -3028,20 +3033,18 @@ to `format-time-string'."
 
 (defun slothbar-persian--view (year month)
   "Return a right-to-left Persian month view for YEAR and MONTH."
-  (let* ((weekdays
-          (vconcat (reverse (append slothbar-persian-weekdays-abbr nil))))
-         (rows (slothbar-persian--day-rows
-                (mapcar #'reverse
-                        (slothbar-calendar--grid-from-absolute
-                         (slothbar-persian--month-start year month)
-                         (slothbar-persian--month-days year month)
-                         0)))))
+  (let ((rows (slothbar-persian--day-rows
+               (slothbar-calendar--grid-from-absolute
+                (slothbar-persian--month-start year month)
+                (slothbar-persian--month-days year month)
+                6))))
     (list :title (format "%s %s"
                          (aref calendar-persian-month-name-array (1- month))
                          (slothbar-persian--number-label year))
           :week-length 7
-          :week-start 0
-          :weekdays weekdays
+          :week-start 6
+          :weekdays (vconcat slothbar-persian-weekdays-abbr)
+          :rtl t
           :previous (slothbar-persian--shift year month -1)
           :next (slothbar-persian--shift year month 1)
           :rows rows)))

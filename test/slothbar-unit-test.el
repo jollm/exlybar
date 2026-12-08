@@ -2601,8 +2601,9 @@
   (let ((view (slothbar-calendar-view 'persian 1404 1)))
     (should (equal "Farvardin 1404"
                    (slothbar-calendar-view-title view)))
-    (should (= 0 (slothbar-calendar-view-week-start view)))
-    (should (equal "Sha" (aref (slothbar-calendar-view-weekdays view) 0)))
+    (should (= 6 (slothbar-calendar-view-week-start view)))
+    (should (slothbar-calendar-view-rtl view))
+    (should (equal "Sha" (aref (slothbar-calendar-view-weekdays view) 6)))
     (should (equal '(1403 12) (slothbar-calendar-view-previous view)))
     (should (equal '(1404 2) (slothbar-calendar-view-next view)))
     (should (= 31 (length (delq nil (apply #'append
