@@ -2038,8 +2038,32 @@
       (should (equal '("/fonts/a" "/fonts/c")
                      (slothbar-menu--font-paths))))))
 
+(ert-deftest slothbar-unit-menu-font-chain-dedup ()
+  "Different candidate names resolving to one path yield one menu font."
+  (let ((slothbar-menu-font-candidates '("A" "B"))
+        (slothbar-menu--font-path-cache nil)
+        (slothbar-menu--font-chain-cache nil))
+    (cl-letf (((symbol-function 'slothbar-font--filename-search)
+               (lambda (_names) "/fonts/same")))
+      (should (equal '("/fonts/same")
+                     (slothbar-menu--font-paths))))))
+
+(ert-deftest slothbar-unit-menu-text-width-chain ()
+  "Menu text width is measured through the resolved font chain."
+  (let* ((seen nil)
+         (layout (fontsloth-layout-create :current-pos 42.5)))
+    (cl-letf (((symbol-function 'slothbar-menu--fonts)
+               (lambda () '(primary fallback)))
+              ((symbol-function 'slothbar-menu--px) (lambda () 12.0))
+              ((symbol-function 'slothbar-module--create-layout-from-fonts)
+               (lambda (text fonts px x)
+                 (setq seen (list text fonts px x))
+                 layout)))
+      (should (= 42 (slothbar-menu--text-width "abc")))
+      (should (equal '("abc" (primary fallback) 12.0 0) seen)))))
+
 (ert-deftest slothbar-unit-menu-font-chain-inherits ()
-  "An unset menu chain inherits the flattened canonical candidates."
+  "An unset menu chain inherits one available font per canonical group."
   (let ((slothbar-menu-font-candidates nil)
         (slothbar-font-candidates '(("A" "B") ("C" "A")))
         (slothbar-menu--font-path-cache nil)
