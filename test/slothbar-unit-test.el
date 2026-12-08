@@ -2607,6 +2607,44 @@
                      (slothbar-format-julian-time-string
                       (car case) julian nil))))))
 
+(ert-deftest slothbar-unit-calendar-view-iso ()
+  "ISO panels expose five weeks, week labels, and cell month metadata."
+  (let ((view (slothbar-calendar-view 'iso 2026 1)))
+    (should (equal "2026 · W01–W05"
+                   (slothbar-calendar-view-title view)))
+    (should (= 8 (slothbar-calendar-view-week-length view)))
+    (should (equal "Wk" (aref (slothbar-calendar-view-weekdays view) 0)))
+    (should (equal "Mon" (aref (slothbar-calendar-view-weekdays view) 1)))
+    (should (= 1 (slothbar-calendar-view-first-week view)))
+    (should (= 5 (slothbar-calendar-view-week-count view)))
+    (should (equal '("W01" 29 30 31 1 2 3 4)
+                   (car (slothbar-calendar-view-rows view))))
+    (should (equal '(nil 12 12 12 1 1 1 1)
+                   (car (slothbar-calendar-view-cell-months view))))
+    (should (equal '(2026 6) (slothbar-calendar-view-next view))))
+  (let ((view (slothbar-calendar-view 'iso 2025 49)))
+    (should (equal "2025-W49 ‥ 2026-W01"
+                   (slothbar-calendar-view-title view)))
+    (should (equal '(2025 44) (slothbar-calendar-view-previous view)))
+    (should (equal '(2026 2) (slothbar-calendar-view-next view)))))
+
+(ert-deftest slothbar-unit-date-calendar-majority-month ()
+  "ISO tinting uses the month with the most cells, not the first day."
+  (should (= 1 (slothbar-date--calendar-majority-month
+                '((nil 12 12 12 1 1 1 1)
+                  (nil 1 1 1 1 1 1 1)
+                  (nil 1 1 1 1 1 1 1))))
+          )
+  (should (= 12 (slothbar-date--calendar-majority-month
+                 '((nil 12 12 12 12 1 1 1)
+                   (nil 12 12 12 12 12 12 12))))))
+
+(ert-deftest slothbar-unit-calendar-current-iso ()
+  "ISO current-date resolution returns the ISO week-year and week."
+  (should (equal '(2026 49)
+                 (slothbar-calendar-current-year-month
+                  'iso (date-to-time "2026-12-05 12:00:00")))))
+
 (ert-deftest slothbar-unit-calendar-iso-bce ()
   "ISO negative week-years use unsigned %y and signed astronomical %C."
   (let ((year-3bce

@@ -381,6 +381,24 @@ rendering share one cell width."
     (list width (* row-height (+ (length title-lines) 1 rows))
           cell row-height)))
 
+(defun slothbar-date--calendar-majority-month (cell-months)
+  "Return the most frequent month in CELL-MONTHS; first wins ties."
+  (let ((counts nil)
+        (best nil)
+        (best-count 0))
+    (dolist (row cell-months)
+      (dolist (month row)
+        (when month
+          (let ((entry (assoc month counts)))
+            (if entry
+                (cl-incf (cdr entry))
+              (push (cons month 1) counts)))
+          (let ((count (cdr (assoc month counts))))
+            (when (> count best-count)
+              (setq best month
+                    best-count count))))))
+    best))
+
 (defun slothbar-date--calendar-render (view width height cell row-height)
   "Render normalized VIEW into a WIDTH x HEIGHT RGBA frame.
 CELL is the day-cell width and ROW-HEIGHT is the row height."
@@ -402,7 +420,13 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          (gap slothbar-date-calendar-column-gap)
          (grid-width (slothbar-date--calendar-grid-width cell columns))
          (grid-x (max padding (floor (- width grid-width) 2)))
-         (weekday-y (* row-height (length title-lines))))
+         (weekday-y (* row-height (length title-lines)))
+         (cell-months (slothbar-calendar-view-cell-months view))
+         (primary-month (and cell-months
+                             (slothbar-date--calendar-majority-month
+                              cell-months)))
+         (tint-color (slothbar-menu--mix-color foreground background 0.10))
+         (separator-color (slothbar-menu--mix-color foreground background 0.35)))
     (slothbar-menu--fill frame width height background)
     (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
     (slothbar-menu--render-label
@@ -418,6 +442,27 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                            2)))
               (* row-height line-index)
               line foreground))
+    (cl-loop for month-row in cell-months
+             for row-index from 0 do
+             (dotimes (col columns)
+               (let ((month (and (> col 0) (nth col month-row))))
+                 (when (and month primary-month (/= month primary-month))
+                   (slothbar-menu--fill-row
+                    frame width
+                    (+ grid-x (* col (+ cell gap)))
+                    (+ weekday-y (* row-height (1+ row-index)))
+                    cell row-height tint-color)))))
+    (cl-loop for month-row in cell-months
+             for row-index from 0 do
+             (dotimes (col (1- columns))
+               (let ((left (and (> col 0) (nth col month-row)))
+                     (right (nth (1+ col) month-row)))
+                 (when (and left right (/= left right))
+                   (slothbar-menu--fill-row
+                    frame width
+                    (+ grid-x (* (1+ col) (+ cell gap)) (- (/ gap 2)))
+                    (+ weekday-y (* row-height (1+ row-index)))
+                    1 row-height separator-color)))))
     (dotimes (col columns)
       (let ((label (if (> (length weekdays) 0)
                        (aref weekdays (mod (+ week-start col)
@@ -658,7 +703,11 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
   weekdays
   previous
   next
-  rows)
+  rows
+  first-week
+  week-count
+  week-label-column
+  cell-months)
 
 (defun slothbar-calendar--normalize-view (view)
   "Normalize VIEW plist into a `slothbar-calendar-view', or return nil."
@@ -670,7 +719,11 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
      :weekdays (or (plist-get view :weekdays) [] )
      :previous (plist-get view :previous)
      :next (plist-get view :next)
-     :rows (plist-get view :rows))))
+     :rows (plist-get view :rows)
+     :first-week (plist-get view :first-week)
+     :week-count (plist-get view :week-count)
+     :week-label-column (plist-get view :week-label-column)
+     :cell-months (plist-get view :cell-months))))
 
 (defun slothbar-calendar--grid-from-absolute (first-absolute days week-start)
   "Return a week grid for DAYS days starting at FIRST-ABSOLUTE.
@@ -2289,10 +2342,76 @@ Any unrecognized directives (such as %A, %a, %H, %M, %S, %T, %Z, or %z)
 fall back to `format-time-string'."
   (slothbar-format-calendar-time-string 'iso format-string time zone))
 
+(defun slothbar-calendar--iso-week-start (year week)
+  "Return the absolute Monday starting ISO WEEK in YEAR."
+  (calendar-iso-to-absolute (list week 1 year)))
+
+(defun slothbar-calendar--iso-shift (year week delta)
+  "Return (YEAR WEEK) shifted by DELTA ISO weeks."
+  (let* ((start (slothbar-calendar--iso-week-start year week))
+         (iso (calendar-iso-from-absolute (+ start (* 7 delta)))))
+    (list (nth 2 iso) (nth 0 iso))))
+
+(defun slothbar-calendar--current-iso (time zone)
+  "Return the current ISO (YEAR WEEK) for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (iso (calendar-iso-from-absolute abs-date)))
+    (list (nth 2 iso) (nth 0 iso))))
+
+(defun slothbar-calendar--view-iso (year week)
+  "Return a five-week ISO 8601 panel starting at YEAR and WEEK."
+  (let* ((start (slothbar-calendar--iso-week-start year week))
+         (week-count 5)
+         (rows nil)
+         (months nil)
+         (first-iso (calendar-iso-from-absolute start))
+         (last-iso (calendar-iso-from-absolute
+                    (+ start (* 7 (1- week-count)))))
+         (first-year (nth 2 first-iso))
+         (first-week (nth 0 first-iso))
+         (last-year (nth 2 last-iso))
+         (last-week (nth 0 last-iso)))
+    (dotimes (row week-count)
+      (let* ((row-start (+ start (* row 7)))
+             (iso (calendar-iso-from-absolute row-start))
+             (week-no (nth 0 iso))
+             (days nil)
+             (month-row (list nil)))
+        (dotimes (day 7)
+          (let* ((date (calendar-gregorian-from-absolute (+ row-start day))))
+            (push (nth 1 date) days)
+            (push (nth 0 date) month-row)))
+        (push (cons (format "W%02d" week-no) (nreverse days)) rows)
+        (push (nreverse month-row) months)))
+    (list :title
+          (if (= first-year last-year)
+              (format "%d · W%02d–W%02d"
+                      first-year first-week last-week)
+            (format "%d-W%02d ‥ %d-W%02d"
+                    first-year first-week last-year last-week))
+          :week-length 8
+          :week-start 0
+          :weekdays ["Wk" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"]
+          :previous (slothbar-calendar--iso-shift year week -5)
+          :next (slothbar-calendar--iso-shift year week 5)
+          :rows (nreverse rows)
+          :first-week first-week
+          :week-count week-count
+          :week-label-column t
+          :cell-months (nreverse months))))
+
 (slothbar-register-calendar
  'iso
  :resolve-fn #'slothbar-calendar--resolve-iso
- :format-fn #'slothbar-format-iso-time-string)
+ :format-fn #'slothbar-format-iso-time-string
+ :view-fn #'slothbar-calendar--view-iso
+ :current-fn #'slothbar-calendar--current-iso)
 
 ;;; Julian Calendar
 
