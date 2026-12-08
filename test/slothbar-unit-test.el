@@ -2596,6 +2596,39 @@
                   "%Y|%02m|%02d|%B"
                   (date-to-time "2025-03-20 12:00:00") nil))))
 
+(ert-deftest slothbar-unit-calendar-persian-view ()
+  "Persian views use Saturday week starts and the Persian year style."
+  (let ((view (slothbar-calendar-view 'persian 1404 1)))
+    (should (equal "Farvardin 1404"
+                   (slothbar-calendar-view-title view)))
+    (should (= 0 (slothbar-calendar-view-week-start view)))
+    (should (equal "Sha" (aref (slothbar-calendar-view-weekdays view) 0)))
+    (should (equal '(1403 12) (slothbar-calendar-view-previous view)))
+    (should (equal '(1404 2) (slothbar-calendar-view-next view)))
+    (should (= 31 (length (delq nil (apply #'append
+                                          (slothbar-calendar-view-rows view)))))))
+  (let ((slothbar-persian-day-style 'ext-arabic-indic))
+    (let ((view (slothbar-calendar-view 'persian 1404 1)))
+      (should (equal "Farvardin ۱۴۰۴"
+                     (slothbar-calendar-view-title view)))
+      (should (member "۱" (delq nil (apply #'append
+                                        (slothbar-calendar-view-rows view)))))))
+  (should (equal "۱۴۰۵" (slothbar-persian--ext-arabic-indic 1405)))
+  (should (equal "۱۴۰۴"
+                 (slothbar-format-persian-time-string
+                  "%·" (date-to-time "2025-03-20 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-persian-leap ()
+  "Persian Esfand has 29 or 30 days according to the solar year."
+  (should (= 30 (slothbar-persian--month-days 1404 12)))
+  (should (= 29 (slothbar-persian--month-days 1403 12))))
+
+(ert-deftest slothbar-unit-calendar-current-persian ()
+  "Persian current-date resolution returns the Solar Hijri year and month."
+  (should (equal '(1404 1)
+                 (slothbar-calendar-current-year-month
+                  'persian (date-to-time "2025-03-20 12:00:00")))))
+
 (ert-deftest slothbar-unit-calendar-julian-roman ()
   "Julian Roman style applies to the header year and day cells."
   (let ((slothbar-julian-day-style 'roman))

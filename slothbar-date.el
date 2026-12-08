@@ -490,6 +490,7 @@ rendering share one cell width."
          (title-lines (slothbar-date--calendar-title-lines title available)))
     (list width (* row-height (+ (length title-lines) 1 rows))
           cell row-height))))
+
 (defun slothbar-date--calendar-majority-month (cell-months)
   "Return the most frequent month in CELL-MONTHS; first wins ties."
   (let ((counts nil)
@@ -2903,6 +2904,25 @@ to `format-time-string'."
   ["Yek" "Dos" "Ses" "Cha" "Pan" "Jom" "Sha"]
   "Abbreviated 3-letter Persian weekday names, indexed 0=Sunday .. 6=Saturday.")
 
+(defcustom slothbar-persian-day-style 'arabic
+  "How Persian calendar popups label days and years.
+`arabic' uses ASCII digits; `ext-arabic-indic' uses Persian digits."
+  :type '(choice (const arabic) (const ext-arabic-indic))
+  :group 'slothbar-date)
+
+(defun slothbar-persian--ext-arabic-indic (number)
+  "Return NUMBER using Extended Arabic-Indic digits."
+  (cl-loop for character across (number-to-string number)
+           concat (if (<= ?0 character ?9)
+                      (char-to-string (+ #x06F0 (- character ?0)))
+                    (char-to-string character))))
+
+(defun slothbar-persian--number-label (number)
+  "Return NUMBER according to `slothbar-persian-day-style'."
+  (if (eq slothbar-persian-day-style 'ext-arabic-indic)
+      (slothbar-persian--ext-arabic-indic number)
+    (number-to-string number)))
+
 (defun slothbar-calendar--resolve-persian (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the Persian calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -2935,6 +2955,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
       (?Y ,y ?0 t 4)
       (?y ,(mod (abs y) 100) ?0 t 2)
       (?C ,(floor y 100) ?0 t 2)
+      (?· ,(slothbar-persian--ext-arabic-indic y) nil nil)
       (?F ,(lambda (f w)
              (format "%s-%02d-%02d"
                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
@@ -2968,6 +2989,7 @@ and field widths, as well as the following Persian-specific directives:
   %Y   Solar Hijri (A.P.) year (1 = 622 CE)
   %y   Two-digit year within century (00..99)
   %C   Century number (year / 100)
+  %·   Extended Arabic-Indic year (e.g. ۱۴۰۵)
   %F   ISO-style numeric Persian date (YYYY-MM-DD)
   %D   Slash-delimited Persian date (MM/DD/YY)
   %x   Slash-delimited Persian date with 4-digit year (MM/DD/YYYY)
@@ -2976,10 +2998,72 @@ Any unrecognized directives (such as %H, %M, %S, %T, %Z, or %z) fall back
 to `format-time-string'."
   (slothbar-format-calendar-time-string 'persian format-string time zone))
 
+(defun slothbar-persian--month-start (year month)
+  "Return the absolute start of Persian MONTH in YEAR."
+  (calendar-persian-to-absolute (list month 1 year)))
+
+(defun slothbar-persian--month-days (year month)
+  "Return the number of days in Persian MONTH of YEAR."
+  (calendar-persian-last-day-of-month month year))
+
+(defun slothbar-persian--shift (year month delta)
+  "Return Persian (YEAR MONTH) shifted by DELTA months."
+  (let ((month (+ month delta)))
+    (cond ((< month 1) (list (1- year) 12))
+          ((> month 12) (list (1+ year) 1))
+          (t (list year month)))))
+
+(defun slothbar-persian--day-rows (rows)
+  "Translate numeric ROWS into the configured Persian day style."
+  (if (eq slothbar-persian-day-style 'ext-arabic-indic)
+      (mapcar
+       (lambda (row)
+         (mapcar (lambda (day)
+                   (if (numberp day)
+                       (slothbar-persian--number-label day)
+                     day))
+                 row))
+       rows)
+    rows))
+
+(defun slothbar-persian--view (year month)
+  "Return a right-to-left Persian month view for YEAR and MONTH."
+  (let* ((weekdays
+          (vconcat (reverse (append slothbar-persian-weekdays-abbr nil))))
+         (rows (slothbar-persian--day-rows
+                (mapcar #'reverse
+                        (slothbar-calendar--grid-from-absolute
+                         (slothbar-persian--month-start year month)
+                         (slothbar-persian--month-days year month)
+                         0)))))
+    (list :title (format "%s %s"
+                         (aref calendar-persian-month-name-array (1- month))
+                         (slothbar-persian--number-label year))
+          :week-length 7
+          :week-start 0
+          :weekdays weekdays
+          :previous (slothbar-persian--shift year month -1)
+          :next (slothbar-persian--shift year month 1)
+          :rows rows)))
+
+(defun slothbar-persian--current (time zone)
+  "Return the current Persian (YEAR MONTH) for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (persian (calendar-persian-from-absolute abs-date)))
+    (list (nth 2 persian) (nth 0 persian))))
+
 (slothbar-register-calendar
  'persian
  :resolve-fn #'slothbar-calendar--resolve-persian
- :format-fn #'slothbar-format-persian-time-string)
+ :format-fn #'slothbar-format-persian-time-string
+ :view-fn #'slothbar-persian--view
+ :current-fn #'slothbar-persian--current)
 
 (provide 'slothbar-date)
 ;;; slothbar-date.el ends here
