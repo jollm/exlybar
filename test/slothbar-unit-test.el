@@ -2201,7 +2201,11 @@
                           (format "%04d-%02d-%02d 12:00:00" year month day))))
         (should (equal expected
                        (slothbar-format-chinese-time-string
-                        "%Y|%02m|%02d|%B|%h|%D|%F" time nil)))))))
+                        "%Y|%02m|%02d|%B|%h|%D|%F" time nil))))))
+
+    (should (equal "丙午"
+                   (slothbar-format-chinese-time-string
+                    "%·" (date-to-time "2026-02-17 12:00:00") nil))))
 
 (ert-deftest slothbar-unit-calendar-chinese-cycle-width ()
   "Chinese cycle %C is a two-digit field and %-C is unpadded."
@@ -2513,6 +2517,39 @@
     (should (equal '(181 19) (slothbar-calendar-view-previous view)))
     (should (equal '(182 1) (slothbar-calendar-view-next view)))))
 
+(ert-deftest slothbar-unit-calendar-view-chinese ()
+  "Chinese views expose the header, leap months, and lunar day grids."
+  (let ((view (slothbar-calendar-view 'chinese 4723 1)))
+    (should (string-match-p "4723 丙午" (slothbar-calendar-view-title view)))
+    (should (string-match-p "78/43" (slothbar-calendar-view-title view)))
+    (should (string-match-p "正月" (slothbar-calendar-view-title view)))
+    (should (string-match-p "M1" (slothbar-calendar-view-title view)))
+    (should (equal '(4722 12) (slothbar-calendar-view-previous view)))
+    (should (equal '(4723 2) (slothbar-calendar-view-next view)))
+    (should (equal (number-sequence 1 30)
+                   (delq nil (apply #'append
+                                   (slothbar-calendar-view-rows view))))))
+  (let ((view (slothbar-calendar-view 'chinese 4722 6.5)))
+    (should (string-match-p "閏六月" (slothbar-calendar-view-title view)))
+    (should (string-match-p "Leap M6"
+                            (slothbar-calendar-view-title view)))
+    (should (equal '(4722 6) (slothbar-calendar-view-previous view)))
+    (should (equal '(4722 7) (slothbar-calendar-view-next view)))))
+
+(ert-deftest slothbar-unit-calendar-current-chinese ()
+  "Chinese current-date resolution uses the Huangdi year and raw month."
+  (should (equal '(4723 1)
+                 (slothbar-calendar-current-year-month
+                  'chinese (date-to-time "2026-02-17 12:00:00")))))
+
+(ert-deftest slothbar-unit-calendar-chinese-hanzi-days ()
+  "The Chinese view can label cells with traditional day names."
+  (let* ((slothbar-chinese-day-style 'hanzi)
+         (view (slothbar-calendar-view 'chinese 4723 1)))
+    (should (equal "初一"
+                   (car (delq nil (apply #'append
+                                         (slothbar-calendar-view-rows view))))))))
+
 (ert-deftest slothbar-unit-calendar-current-bahai ()
   "Bahá’í current-date resolution maps Ayyám-i-Há and ‘Alá’ to pseudo-months."
   (should (equal '(181 1)
@@ -2602,6 +2639,45 @@
         (should (= 24 cell))
         (should (>= width (+ (* 10 cell)
                              (* 2 slothbar-menu-padding))))))))
+
+(ert-deftest slothbar-unit-date-calendar-title-lines ()
+  "Wide headers split into two centered lines and truncate with an ellipsis."
+  (cl-letf (((symbol-function 'slothbar-menu--text-width)
+             (lambda (text) (length text))))
+    (let ((lines (slothbar-date--calendar-title-lines
+                  "4723 丙午 · 78/43 · Fire Horse · 正月 · Month 1" 18)))
+      (should (= 2 (length lines)))
+      (should (cl-every (lambda (line) (<= (length line) 18)) lines)))
+    (let ((lines (slothbar-date--calendar-title-lines
+                  "ABCDEFGHIJKLMNOPQRSTUVWXYZ" 5)))
+      (should (= 1 (length lines)))
+      (should (string-suffix-p "…" (car lines))))))
+
+(ert-deftest slothbar-unit-date-calendar-render-bottom-row ()
+  "The last day row stays inside the rendered frame."
+  (let ((positions nil)
+        (view (slothbar-calendar--normalize-view
+               '(:title "TITLE"
+                 :week-length 7
+                 :week-start 0
+                 :weekdays ["S" "M" "T" "W" "T" "F" "S"]
+                 :rows ((1 2 3 4 5 6 7)
+                        (8 9 10 11 12 13 14))))))
+    (cl-letf (((symbol-function 'slothbar-menu--text-width)
+               (lambda (_text) 10))
+              ((symbol-function 'slothbar-menu--fill)
+               (lambda (&rest _) nil))
+              ((symbol-function 'slothbar-menu--render-label)
+               (lambda (_frame _width _height x y text _color)
+                 (push (cons text y) positions)))
+              ((symbol-function 'slothbar--background-color)
+               (lambda () (slothbar-color-from-name "#000000")))
+              ((symbol-function 'slothbar--foreground-color)
+               (lambda () (slothbar-color-from-name "#ffffff"))))
+      (slothbar-date--calendar-render view 100 80 10 20))
+    (let ((last (cdr (assoc "9" positions))))
+      (should last)
+      (should (< last 80)))))
 
 (ert-deftest slothbar-unit-date-calendar-anchor-x ()
   "Calendar popups align to the module's left or right edge."

@@ -277,10 +277,65 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
 Use the widest weekday heading and a two-digit day label so geometry and
 rendering share one cell width."
   (let* ((weekdays (or (slothbar-calendar-view-weekdays view) []))
-         (labels (append '("00") (append weekdays nil))))
+         (rows (or (slothbar-calendar-view-rows view) nil))
+         (day-labels (delq nil (apply #'append rows)))
+         (labels (append '("00") (append weekdays nil)
+                         (mapcar (lambda (day)
+                                   (if (numberp day)
+                                       (number-to-string day)
+                                     day))
+                                 day-labels))))
     (max 18
          (cl-loop for label in labels
                   maximize (or (slothbar-menu--text-width label) 0)))))
+
+(defun slothbar-date--calendar-arrow-width ()
+  "Return the width reserved for a calendar navigation arrow."
+  (max (or (slothbar-menu--text-width "◀") 0)
+       (or (slothbar-menu--text-width "▶") 0)))
+
+(defun slothbar-date--calendar-gutter ()
+  "Return the padding and arrow gutter on each side of a title."
+  (let ((padding slothbar-menu-padding))
+    (+ padding (slothbar-date--calendar-arrow-width) padding)))
+
+(defun slothbar-date--calendar-truncate (text width)
+  "Truncate TEXT to WIDTH, appending an ellipsis when needed."
+  (if (<= (or (slothbar-menu--text-width text) 0) width)
+      text
+    (let* ((ellipsis "…")
+           (ellipsis-width (or (slothbar-menu--text-width ellipsis) 0))
+           (limit (max 0 (- width ellipsis-width)))
+           (result ""))
+      (cl-loop for index from 0 below (length text)
+               for candidate = (concat result (substring text index (1+ index)))
+               while (<= (or (slothbar-menu--text-width candidate) 0) limit)
+               do (setq result candidate))
+      (if (string-empty-p result)
+          ellipsis
+        (concat result ellipsis)))))
+
+(defun slothbar-date--calendar-title-lines (title width)
+  "Return TITLE split into at most two lines fitting WIDTH."
+  (let ((width (max 1 width)))
+    (if (<= (or (slothbar-menu--text-width title) 0) width)
+        (list title)
+      (let* ((parts (split-string title " · " t))
+             (best nil))
+        (when (> (length parts) 1)
+          (dotimes (index (1- (length parts)))
+            (let* ((left (mapconcat #'identity
+                                    (cl-subseq parts 0 (1+ index)) " · "))
+                   (right (mapconcat #'identity
+                                     (cl-subseq parts (1+ index)) " · "))
+                   (score (max (or (slothbar-menu--text-width left) 0)
+                               (or (slothbar-menu--text-width right) 0))))
+              (when (or (null best) (< score (car best)))
+                (setq best (list score left right))))))
+        (if best
+            (list (slothbar-date--calendar-truncate (cadr best) width)
+                  (slothbar-date--calendar-truncate (caddr best) width))
+          (list (slothbar-date--calendar-truncate title width)))))))
 
 (defun slothbar-date--calendar-geometry (view)
   "Return (WIDTH HEIGHT CELL ROW-HEIGHT) for VIEW."
@@ -289,12 +344,24 @@ rendering share one cell width."
          (padding slothbar-menu-padding)
          (columns (or (slothbar-calendar-view-week-length view) 7))
          (rows (length (or (slothbar-calendar-view-rows view) nil)))
-         (title-width (or (slothbar-menu--text-width
-                           (or (slothbar-calendar-view-title view) ""))
-                          0))
-         (width (max (+ (* columns cell) (* 2 padding))
-                     (+ title-width (* 2 padding)))))
-    (list width (* row-height (+ 2 rows)) cell row-height)))
+         (title (or (slothbar-calendar-view-title view) ""))
+         (gutter (slothbar-date--calendar-gutter))
+         (grid-width (+ (* columns cell) (* 2 padding)))
+         (bar-width (or (and (boundp 'slothbar--bar) slothbar--bar
+                             (slothbar-pixel-width slothbar--bar))
+                        (and (boundp 'slothbar-width) slothbar-width)
+                        0))
+         (max-width (if (> bar-width 0)
+                        (max grid-width (- bar-width (* 2 padding)))
+                      most-positive-fixnum))
+         (desired-width (max grid-width
+                             (+ (or (slothbar-menu--text-width title) 0)
+                                (* 2 gutter))))
+         (width (min desired-width max-width))
+         (available (- width (* 2 gutter)))
+         (title-lines (slothbar-date--calendar-title-lines title available)))
+    (list width (* row-height (+ (length title-lines) 1 rows))
+          cell row-height)))
 
 (defun slothbar-date--calendar-render (view width height cell row-height)
   "Render normalized VIEW into a WIDTH x HEIGHT RGBA frame.
@@ -305,25 +372,32 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          (foreground (or (slothbar--foreground-color)
                          (slothbar-color-from-name "#ffffff")))
          (padding slothbar-menu-padding)
+         (gutter (slothbar-date--calendar-gutter))
+         (available (- width (* 2 gutter)))
+         (title-lines (slothbar-date--calendar-title-lines
+                       (or (slothbar-calendar-view-title view) "")
+                       available))
          (weekdays (vconcat (or (slothbar-calendar-view-weekdays view) [])))
          (week-start (or (slothbar-calendar-view-week-start view) 0))
          (columns (or (slothbar-calendar-view-week-length view) 7))
-         (rows (or (slothbar-calendar-view-rows view) nil)))
+         (rows (or (slothbar-calendar-view-rows view) nil))
+         (grid-x (max padding (floor (- width (* columns cell)) 2)))
+         (weekday-y (* row-height (length title-lines))))
     (slothbar-menu--fill frame width height background)
     (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
     (slothbar-menu--render-label
      frame width height
-     (max padding (/ (- width (or (slothbar-menu--text-width
-                                   (or (slothbar-calendar-view-title view) ""))
-                                 0))
-                     2))
-     0
-     (or (slothbar-calendar-view-title view) "")
-     foreground)
-    (slothbar-menu--render-label
-     frame width height
      (- width padding (or (slothbar-menu--text-width "▶") 0))
      0 "▶" foreground)
+    (cl-loop for line in title-lines
+             for line-index from 0 do
+             (slothbar-menu--render-label
+              frame width height
+              (+ gutter
+                 (max 0 (/ (- available (or (slothbar-menu--text-width line) 0))
+                           2)))
+              (* row-height line-index)
+              line foreground))
     (dotimes (col columns)
       (let ((label (if (> (length weekdays) 0)
                        (aref weekdays (mod (+ week-start col)
@@ -331,22 +405,24 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                      "")))
         (slothbar-menu--render-label
          frame width height
-         (+ padding (* col cell)
+         (+ grid-x (* col cell)
             (max 0 (/ (- cell (or (slothbar-menu--text-width label) 0)) 2)))
-         row-height label foreground)))
+         weekday-y label foreground)))
     (cl-loop for row in rows
              for row-index from 0 do
              (dotimes (col columns)
                (let ((day (nth col row)))
-                 (when (numberp day)
-                   (let ((label (number-to-string day)))
+                 (when (or (numberp day) (stringp day))
+                   (let ((label (if (numberp day)
+                                    (number-to-string day)
+                                  day)))
                      (slothbar-menu--render-label
                       frame width height
-                      (+ padding (* col cell)
+                      (+ grid-x (* col cell)
                          (max 0 (/ (- cell
                                       (or (slothbar-menu--text-width label) 0))
                                    2)))
-                      (* row-height (+ 2 row-index))
+                      (+ weekday-y (* row-height (1+ row-index)))
                       label foreground))))))
     frame))
 
@@ -936,6 +1012,34 @@ Months 1..18 are ordinary months, 19 is Ayyám-i-Há, and 20 is ‘Alá’."
    "七月" "八月" "九月" "十月" "冬月" "臘月"]
   "Traditional Chinese lunar month names (1..12).")
 
+(defconst slothbar-chinese-heavenly-stems
+  ["甲" "乙" "丙" "丁" "戊" "己" "庚" "辛" "壬" "癸"]
+  "The ten Heavenly Stems (Tiāngān) as CJK ideographs.")
+
+(defconst slothbar-chinese-earthly-branches
+  ["子" "丑" "寅" "卯" "辰" "巳" "午" "未" "申" "酉" "戌" "亥"]
+  "The twelve Earthly Branches (Dìzhī) as CJK ideographs.")
+
+(defcustom slothbar-chinese-day-style 'arabic
+  "How calendar popups label Chinese lunar days.
++`arabic' uses 1..30; `hanzi' uses traditional 初一..三十 names."
+  :type '(choice (const arabic) (const hanzi))
+  :group 'slothbar-date)
+
+(defun slothbar-chinese--cjk-sexagesimal (cycle-year)
+  "Return the CJK sexagesimal name for CYCLE-YEAR."
+  (concat
+   (aref slothbar-chinese-heavenly-stems (mod (1- cycle-year) 10))
+   (aref slothbar-chinese-earthly-branches (mod (1- cycle-year) 12))))
+
+(defun slothbar-chinese--huangdi-year (cycle cycle-year)
+  "Return the continuous Huangdi year for CYCLE and CYCLE-YEAR."
+  (+ (* cycle 60) cycle-year))
+
+(defun slothbar-chinese--cycle-year (year)
+  "Return (CYCLE CYCLE-YEAR) for Huangdi YEAR."
+  (list (/ year 60) (mod year 60)))
+
 (defun slothbar-calendar--resolve-chinese (abs-date _decoded _time _zone)
   "Build `format-time-string'-like spec for the Chinese calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian."
@@ -952,6 +1056,7 @@ ABS-DATE is absolute from gregorian."
          (c-doy (1+ (- abs-date c-year-start)))
          ;; Sexagesimal Stem-Branch name (e.g., "Bing-Wu")
          (stem-branch (calendar-chinese-sexagesimal-name c-year))
+         (cjk-sexagesimal (slothbar-chinese--cjk-sexagesimal c-year))
          ;; Zodiac Animal & Element (derived from 1..60 cycle year)
          (animal (aref slothbar-chinese-zodiac-animals (mod (1- c-year) 12)))
          (element (aref slothbar-chinese-elements (/ (mod (1- c-year) 10) 2)))
@@ -968,6 +1073,7 @@ ABS-DATE is absolute from gregorian."
       (?y ,c-year ?0 t 2)
       (?Y ,huangdi-year ?0 t 4)
       (?N ,stem-branch nil nil)
+      (?· ,cjk-sexagesimal nil nil)
       (?Z ,animal nil nil)
       (?E ,element nil nil)
       (?m ,m-num ?0 t 2)
@@ -1001,6 +1107,7 @@ field widths, as well as the following Chinese-specific directives:
   %y   Year within the current 60-year cycle (01..60)
   %Y   Continuous Yellow Emperor (Huángdì) epoch year (1 = 2697 BCE)
   %N   Heavenly Stem–Earthly Branch name (e.g., \"Bing-Wu\")
+  %·   Heavenly Stem–Earthly Branch CJK ideographs (e.g., \"丙午\")
   %E   Five Elements (Wǔxíng) name (Wood, Fire, Earth, Metal, Water)
   %Z   Zodiac animal name (Rat, Ox, Tiger, ..., Pig)
   %m   Lunar month number (01..12)
@@ -1018,10 +1125,106 @@ Any unrecognized directives (such as %A, %H, %M, %S, %T, or %z) fall back
 to `format-time-string'."
   (slothbar-format-calendar-time-string 'chinese format-string time zone))
 
+(defun slothbar-chinese--months (year)
+  "Return the lunar month numbers in Huangdi YEAR."
+  (pcase-let* ((`(,cycle ,cycle-year) (slothbar-chinese--cycle-year year)))
+    (delq nil (calendar-chinese-months cycle cycle-year))))
+
+(defun slothbar-chinese--month-start (year month)
+  "Return the absolute start of lunar MONTH in Huangdi YEAR."
+  (pcase-let* ((`(,cycle ,cycle-year) (slothbar-chinese--cycle-year year)))
+    (calendar-chinese-to-absolute (list cycle cycle-year month 1))))
+
+(defun slothbar-chinese--shift (year month delta)
+  "Return Chinese (YEAR MONTH) shifted by DELTA lunar months."
+  (let* ((months (slothbar-chinese--months year))
+         (index (cl-position month months :test #'=))
+         (target (+ (or index 0) delta)))
+    (cond
+     ((< target 0)
+      (let* ((previous-year (1- year))
+             (previous-months (slothbar-chinese--months previous-year)))
+        (list previous-year (car (last previous-months)))))
+     ((>= target (length months))
+      (list (1+ year) (car (slothbar-chinese--months (1+ year)))))
+     (t (list year (nth target months))))))
+
+(defun slothbar-chinese--month-days (year month)
+  "Return the number of lunar days in MONTH of Huangdi YEAR."
+  (let* ((next (slothbar-chinese--shift year month 1)))
+    (- (slothbar-chinese--month-start (nth 0 next) (nth 1 next))
+       (slothbar-chinese--month-start year month))))
+
+(defun slothbar-chinese--month-label (month)
+  "Return (HANZI ENGLISH) labels for lunar MONTH."
+  (let* ((leap-p (floatp month))
+         (number (floor month))
+         (hanzi (concat (if leap-p "閏" "")
+                        (aref slothbar-chinese-month-names (1- number))))
+         (english (format "%sM%d" (if leap-p "Leap " "") number)))
+    (list hanzi english)))
+
+(defun slothbar-chinese--header (year month)
+  "Build an informational Chinese calendar header for YEAR and MONTH."
+  (pcase-let* ((`(,cycle ,cycle-year) (slothbar-chinese--cycle-year year))
+               (cjk (slothbar-chinese--cjk-sexagesimal cycle-year))
+               (`(,hanzi ,english)
+                (slothbar-chinese--month-label month)))
+    (format "%d %s · %d/%d · %s · %s"
+            year cjk cycle cycle-year hanzi english)))
+
+(defun slothbar-chinese--day-rows (rows)
+  "Translate numeric ROWS into configured Chinese day labels."
+  (if (eq slothbar-chinese-day-style 'hanzi)
+      (mapcar
+       (lambda (row)
+         (mapcar
+          (lambda (day)
+            (if (numberp day)
+                (aref slothbar-chinese-day-names (1- day))
+              day))
+          row))
+       rows)
+    rows))
+
+(defun slothbar-chinese--view (year month)
+  "Return a Chinese lunar month view for Huangdi YEAR and MONTH."
+  (let* ((start (slothbar-chinese--month-start year month))
+         (days (slothbar-chinese--month-days year month))
+         (rows (slothbar-chinese--day-rows
+                (slothbar-calendar--grid-from-absolute start days 0)))
+         (previous (slothbar-chinese--shift year month -1))
+         (next (slothbar-chinese--shift year month 1)))
+    (list :title (slothbar-chinese--header year month)
+          :week-length 7
+          :week-start 0
+          :weekdays (if (boundp 'calendar-day-abbrev-array)
+                        calendar-day-abbrev-array
+                      ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat"])
+          :previous previous
+          :next next
+          :rows rows)))
+
+(defun slothbar-chinese--current (time zone)
+  "Return the current Chinese (HUANGDI-MONTH) for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (chinese (calendar-chinese-from-absolute abs-date)))
+    (list (slothbar-chinese--huangdi-year
+           (nth 0 chinese) (nth 1 chinese))
+          (nth 2 chinese))))
+
 (slothbar-register-calendar
  'chinese
  :resolve-fn #'slothbar-calendar--resolve-chinese
- :format-fn #'slothbar-format-chinese-time-string)
+ :format-fn #'slothbar-format-chinese-time-string
+ :view-fn #'slothbar-chinese--view
+ :current-fn #'slothbar-chinese--current)
 
 ;;; Coptic calendar
 
