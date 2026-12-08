@@ -2037,6 +2037,27 @@
       (should (equal '("/fonts/a" "/fonts/b" "/fonts/c")
                      (slothbar-menu--font-paths))))))
 
+(ert-deftest slothbar-unit-menu-render-fallback-font ()
+  "Menu rendering rasterizes with the font recorded for each glyph."
+  (let* ((used-font nil)
+         (glyph (fontsloth-layout-glyph-position-create
+                 :key (fontsloth-layout-glyph-raster-config-create
+                       :glyph-id 42 :px 12.0 :font-identity "fallback")
+                 :x 0 :y 0 :width 5 :height 8 :font-index 1))
+         (layout (fontsloth-layout-create :output (list glyph))))
+    (cl-letf (((symbol-function 'slothbar-menu--fonts)
+               (lambda () '(primary fallback)))
+              ((symbol-function 'slothbar-menu--px) (lambda () 12.0))
+              ((symbol-function 'slothbar-module--create-layout-from-fonts)
+               (lambda (&rest _) layout))
+              ((symbol-function 'fontsloth-font-rasterize)
+               (lambda (font _glyph _px)
+                 (setq used-font font)
+                 nil)))
+      (slothbar-menu--render-label
+       (make-string (* 20 20 4) 0) 20 20 0 0 "x" nil))
+    (should (eq 'fallback used-font))))
+
 (ert-deftest slothbar-unit-menu-columns ()
   "Menu rows reserve indicator and shortcut columns."
   (let* ((check (slothbar-dbusmenu-item--make

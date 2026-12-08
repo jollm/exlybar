@@ -122,19 +122,23 @@ copy of `slothbar-font-candidates'."
 
 (defun slothbar-menu--font ()
   "Return the primary menu font, or nil."
-  (when-let* ((path (slothbar-font-find 0)))
-    (fontsloth-load-font path)))
+  (or (car (slothbar-menu--fonts))
+      (when-let* ((path (slothbar-font-find 0)))
+        (fontsloth-load-font path))))
 
 (defun slothbar-menu--px ()
   "Return the primary menu font pixel size."
-  (+ (aref slothbar-font-px-size 0)
-     (aref slothbar-font-px-delta 0)))
+  (if-let* ((font (slothbar-menu--font)))
+      (* slothbar-font-px-scale
+         (fontsloth-font-compute-px font (or slothbar-height 20)))
+    (+ (aref slothbar-font-px-size 0)
+       (aref slothbar-font-px-delta 0))))
 
 (defun slothbar-menu--text-width (text)
-  "Return TEXT's rendered width in the primary menu font."
-  (when-let* ((font (slothbar-menu--font)))
-    (let ((layout (slothbar-module--create-layout
-                   (or text "") font 0 (slothbar-menu--px) 0)))
+  "Return TEXT's rendered width in the menu font chain."
+  (when-let* ((fonts (slothbar-menu--fonts)))
+    (let ((layout (slothbar-module--create-layout-from-fonts
+                   (or text "") fonts (slothbar-menu--px) 0)))
       (if layout (round (fontsloth-layout-current-pos layout)) 0))))
 
 (defun slothbar-menu--describe-row (row)
@@ -384,15 +388,18 @@ GLYPH-HEIGHT and GLYPH-WIDTH determine the number of rows and columns."
   "Blend TEXT into a WIDTH x HEIGHT RGBA FRAME at ROW-X, ROW-Y.
 WIDTH and HEIGHT are frame dimensions used for clipping; they are not
 the text dimensions.  ROW-X and ROW-Y are the text origin."
-  (when-let* ((font (slothbar-menu--font))
-              (layout (slothbar-module--create-layout
-                       text font 0 (slothbar-menu--px) row-x)))
+  (when-let* ((fonts (slothbar-menu--fonts))
+              (layout (slothbar-module--create-layout-from-fonts
+                       text fonts (slothbar-menu--px) row-x)))
     (dolist (pos (fontsloth-layout-output layout))
       (when (fontsloth-layout-glyph-position-p pos)
         (pcase-let* (((cl-struct fontsloth-layout-glyph-position
                                  key (x glyph-x) (y glyph-y)) pos)
                      ((cl-struct fontsloth-layout-glyph-raster-config
                                  glyph-id px) key)
+                     (font-index
+                      (fontsloth-layout-glyph-position-font-index pos))
+                     (font (nth font-index fonts))
                      (entry (fontsloth-font-rasterize font glyph-id px)))
           (when entry
             (pcase-let* (((cl-struct fontsloth-metrics+pixmap metrics pixmap) entry)

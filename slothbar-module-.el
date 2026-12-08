@@ -85,6 +85,29 @@ FIDX is the index into `slothbar-color-map-fg'."
     (fontsloth-layout-finalize l)
     l))
 
+(defun slothbar-module--create-layout-from-fonts (text fonts px x)
+  "Create a `fontsloth-layout' for TEXT using FONTS at PX and offset X.
+The first font is primary; later fonts are per-character fallbacks."
+  (when-let* ((fonts (delq nil fonts))
+              (primary (car fonts)))
+    (let ((layout (fontsloth-layout-create)))
+      (fontsloth-layout-reset
+       layout
+       (fontsloth-layout-settings-create
+        :x x
+        :y (slothbar-font--vertical-offset primary px)))
+      (fontsloth-layout-append
+       layout fonts
+       (fontsloth-layout-text-style-create
+        :text text
+        :px px
+        :font-index 0
+        :fallback-font-indices
+        (number-sequence 1 (1- (length fonts)))
+        :user-data t))
+      (fontsloth-layout-finalize layout)
+      layout)))
+
 (defun slothbar-module--layout-format (format spec lpad)
   "Collect all `fonsloth-layout's necessary to render FORMAT.
 SPEC is a `format-spec' spec for the parts of FORMAT that are not color codes.
