@@ -2069,6 +2069,17 @@ fall back to `format-time-string'."
    "Raj" "Sha" "Ram" "Shw" "DhQ" "DhH"]
   "Unambiguous 3-letter abbreviations for the 12 Islamic months.")
 
+(defcustom slothbar-islamic-day-style 'arabic
+  "How Islamic calendar popups label days and years.
+`arabic' uses ASCII digits; `arabic-indic' uses Arabic-Indic digits."
+  :type '(choice (const arabic) (const arabic-indic))
+  :group 'slothbar-date)
+
+(defun slothbar-islamic--arabic-indic (number)
+  "Return NUMBER using Arabic-Indic digits."
+  (cl-loop for character across (number-to-string number)
+           concat (char-to-string (+ #x0660 (- character ?0)))))
+
 (defun slothbar-calendar--resolve-islamic (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the Islamic calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -2099,6 +2110,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
       (?Y ,y ?0 t 4)
       (?y ,(mod (abs y) 100) ?0 t 2)
       (?C ,(floor y 100) ?0 t 2)
+      (?· ,(slothbar-islamic--arabic-indic y) nil nil)
       (?F ,(lambda (f w)
              (format "%s-%02d-%02d"
                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
@@ -2130,6 +2142,7 @@ field widths, as well as the following Islamic-specific directives:
   %Y   Anno Hegirae (A.H.) year (1 = 622 CE)
   %y   Two-digit year within century (00..99)
   %C   Century number (year / 100)
+  %·   Year in Arabic-Indic digits
   %F   ISO-style numeric Hijri date (YYYY-MM-DD)
   %D   Slash-delimited Hijri date (MM/DD/YY)
   %x   Slash-delimited Hijri date with 4-digit year (MM/DD/YYYY)
@@ -2138,11 +2151,86 @@ Any unrecognized directives (such as %u, %w, %H, %M, %S, %T, %Z, or %z)
 fall back to `format-time-string'."
   (slothbar-format-calendar-time-string 'islamic format-string time zone))
 
+(defun slothbar-islamic--year-label (year)
+  "Return YEAR according to `slothbar-islamic-day-style'."
+  (if (eq slothbar-islamic-day-style 'arabic-indic)
+      (slothbar-islamic--arabic-indic year)
+    (number-to-string year)))
+
+(defun slothbar-islamic--month-start (year month)
+  "Return the absolute start of Islamic MONTH in YEAR."
+  (calendar-islamic-to-absolute (list month 1 year)))
+
+(defun slothbar-islamic--month-days (year month)
+  "Return the number of days in Islamic MONTH of YEAR."
+  (calendar-islamic-last-day-of-month month year))
+
+(defun slothbar-islamic--shift (year month delta)
+  "Return Islamic (YEAR MONTH) shifted by DELTA months."
+  (let ((month (+ month delta)))
+    (cond ((< month 1) (list (1- year) 12))
+          ((> month 12) (list (1+ year) 1))
+          (t (list year month)))))
+
+(defun slothbar-islamic--day-rows (rows)
+  "Translate numeric ROWS into the configured Islamic day style."
+  (if (eq slothbar-islamic-day-style 'arabic-indic)
+      (mapcar
+       (lambda (row)
+         (mapcar (lambda (day)
+                   (if (numberp day)
+                       (slothbar-islamic--arabic-indic day)
+                     day))
+                 row))
+       rows)
+    rows))
+
+(defun slothbar-islamic--view (year month)
+  "Return an Islamic month view for YEAR and MONTH."
+  (let* ((weekdays
+          (vconcat
+           (reverse
+            (mapcar (lambda (name)
+                      (substring (replace-regexp-in-string
+                                  "\\`Al-" "" name)
+                                 0 (min 3 (length name))))
+                    (append slothbar-islamic-weekdays nil)))))
+         (rows (slothbar-islamic--day-rows
+                (mapcar #'reverse
+                        (slothbar-calendar--grid-from-absolute
+                         (slothbar-islamic--month-start year month)
+                         (slothbar-islamic--month-days year month)
+                         0)))))
+    (list :title (format "%s %s"
+                         (aref calendar-islamic-month-name-array (1- month))
+                         (slothbar-islamic--year-label year))
+          :week-length 7
+          :week-start 0
+          :weekdays weekdays
+          :previous (slothbar-islamic--shift year month -1)
+          :next (slothbar-islamic--shift year month 1)
+          :rows rows)))
+
+(defun slothbar-islamic--current (time zone)
+  "Return the current Islamic (YEAR MONTH) for TIME and ZONE."
+  (let* ((rolled (slothbar-calendar-sunset-rollover time zone))
+         (decoded (decode-time rolled zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (islamic (calendar-islamic-from-absolute abs-date)))
+    (list (nth 2 islamic) (nth 0 islamic))))
+
 (slothbar-register-calendar
  'islamic
  :rollover-fn #'slothbar-calendar-sunset-rollover
  :resolve-fn #'slothbar-calendar--resolve-islamic
- :format-fn #'slothbar-format-islamic-time-string)
+ :format-fn #'slothbar-format-islamic-time-string
+ :view-fn #'slothbar-islamic--view
+ :current-fn #'slothbar-islamic--current)
 
 ;;; ISO Calendar
 

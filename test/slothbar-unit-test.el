@@ -2472,6 +2472,44 @@
                     "%Y|%02m|%02d|%B|%A"
                     (date-to-time "2024-04-10 12:00:00") nil)))))
 
+(ert-deftest slothbar-unit-calendar-islamic-arabic-indic ()
+  "Islamic %· uses Arabic-Indic digits."
+  (should (equal "١٤٤٥" (slothbar-islamic--arabic-indic 1445)))
+  (should (equal "١٤٤٥"
+                 (slothbar-format-islamic-time-string
+                  "%·" (date-to-time "2024-03-11 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-view-islamic ()
+  "Islamic views expose month navigation and selectable digit styles."
+  (let ((view (slothbar-calendar-view 'islamic 1445 9)))
+    (should (equal "Ramadan 1445"
+                   (slothbar-calendar-view-title view)))
+    (should (= 7 (slothbar-calendar-view-week-length view)))
+    (should (= 0 (slothbar-calendar-view-week-start view)))
+    (should (equal "Sab" (aref (slothbar-calendar-view-weekdays view) 0)))
+    (should (equal '(1445 8) (slothbar-calendar-view-previous view)))
+    (should (equal '(1445 10) (slothbar-calendar-view-next view)))
+    (should (equal (number-sequence 1 30)
+                   (sort (copy-sequence
+                          (delq nil (apply #'append
+                                          (slothbar-calendar-view-rows view))))
+                         #'<)))
+    (should (equal '(6 5 4 3 2 1 nil)
+                   (car (slothbar-calendar-view-rows view)))))
+  (let* ((slothbar-islamic-day-style 'arabic-indic)
+         (view (slothbar-calendar-view 'islamic 1445 9)))
+    (should (equal "Ramadan ١٤٤٥"
+                   (slothbar-calendar-view-title view)))
+    (should (member "١"
+                    (delq nil (apply #'append
+                                    (slothbar-calendar-view-rows view)))))))
+
+(ert-deftest slothbar-unit-calendar-current-islamic ()
+  "Islamic current-date resolution returns the Hijri year and month."
+  (should (equal '(1445 9)
+                 (slothbar-calendar-current-year-month
+                  'islamic (date-to-time "2024-03-11 12:00:00")))))
+
 (ert-deftest slothbar-unit-calendar-mayan-long-count ()
   "The Mayan Long Count ending the 13th baktun formats correctly."
   (let ((time (date-to-time "2012-12-21 12:00:00")))
