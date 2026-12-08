@@ -2028,7 +2028,7 @@ to `format-time-string'."
   "Hebrew names for the 7 days of the week, indexed 0=Sunday .. 6=Saturday.")
 
 (defconst slothbar-hebrew-weekdays-abbr
-  ["Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sha"]
+  ["Ris" "She" "Shl" "Rev" "Ham" "Shi" "Sha"]
   "Short weekday labels for the Hebrew week (or 3-letter Yom/Sha codes).")
 
 (defcustom slothbar-hebrew-day-style 'arabic
