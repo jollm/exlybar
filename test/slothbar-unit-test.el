@@ -2760,6 +2760,49 @@
                    (car (delq nil (apply #'append
                                          (slothbar-calendar-view-rows view))))))))
 
+(ert-deftest slothbar-unit-calendar-ethiopic-geez ()
+  "Ethiopic years use Geʿez numerals and %· reflects the Ethiopic year."
+  (should (equal "፩" (slothbar-ethiopic-geez-numeral 1)))
+  (should (equal "፳፭" (slothbar-ethiopic-geez-numeral 25)))
+  (should (equal "፻" (slothbar-ethiopic-geez-numeral 100)))
+  (should (equal "፳፻፲፱" (slothbar-ethiopic-geez-numeral 2019)))
+  (should (equal "፳፻፲፱"
+                 (slothbar-format-ethiopic-time-string
+                  "%·" (date-to-time "2026-12-05 12:00:00") nil))))
+
+(ert-deftest slothbar-unit-calendar-view-ethiopic ()
+  "Ethiopic views expose 30-day months, Paguem, and navigation."
+  (let ((view (slothbar-calendar-view 'ethiopic 2019 3)))
+    (should (string-match-p "Khedar 2019" (slothbar-calendar-view-title view)))
+    (should (= 7 (slothbar-calendar-view-week-length view)))
+    (should (= 0 (slothbar-calendar-view-week-start view)))
+    (should (equal '(2019 2) (slothbar-calendar-view-previous view)))
+    (should (equal '(2019 4) (slothbar-calendar-view-next view)))
+    (should (equal (number-sequence 1 30)
+                   (delq nil (apply #'append
+                                   (slothbar-calendar-view-rows view))))))
+  (let ((view (slothbar-calendar-view 'ethiopic 2019 13)))
+    (should (string-match-p "Paguem 2019"
+                            (slothbar-calendar-view-title view)))
+    (should (equal '(2019 12) (slothbar-calendar-view-previous view)))
+    (should (equal '(2020 1) (slothbar-calendar-view-next view)))
+    (should (= 6 (length (delq nil (apply #'append
+                                          (slothbar-calendar-view-rows view))))))))
+
+(ert-deftest slothbar-unit-calendar-current-ethiopic ()
+  "Ethiopic current-date resolution returns the Ethiopic year and month."
+  (should (equal '(2019 3)
+                 (slothbar-calendar-current-year-month
+                  'ethiopic (date-to-time "2026-12-05 12:00:00")))))
+
+(ert-deftest slothbar-unit-calendar-ethiopic-geez-days ()
+  "The Ethiopic view can label day cells with Geʿez numerals."
+  (let* ((slothbar-ethiopic-day-style 'geez)
+         (view (slothbar-calendar-view 'ethiopic 2019 3)))
+    (should (equal "፩"
+                   (car (delq nil (apply #'append
+                                         (slothbar-calendar-view-rows view))))))))
+
 (ert-deftest slothbar-unit-calendar-current-bahai ()
   "Bahá’í current-date resolution maps Ayyám-i-Há and ‘Alá’ to pseudo-months."
   (should (equal '(181 1)

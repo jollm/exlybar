@@ -1420,6 +1420,47 @@ fall back to `format-time-string'."
   "Amharic/Ethiopic names for the 7 days of the week.
 Indexed 0=Sunday .. 6=Saturday.")
 
+(defcustom slothbar-ethiopic-day-style 'arabic
+  "How Ethiopic calendar popups label days.
+`arabic' uses 1..30; `geez' uses Geʿez numerals."
+  :type '(choice (const arabic) (const geez))
+  :group 'slothbar-date)
+
+(defun slothbar-ethiopic--geez-under-100 (number)
+  "Return NUMBER below 100 as Geʿez numerals."
+  (concat
+   (when (>= number 10)
+     (char-to-string (+ #x1372 (1- (/ number 10)))))
+   (when (> (mod number 10) 0)
+     (char-to-string (+ #x1369 (1- (mod number 10)))))))
+
+(defun slothbar-ethiopic--geez-under-10000 (number)
+  "Return NUMBER below 10000 as Geʿez numerals."
+  (if (< number 100)
+      (slothbar-ethiopic--geez-under-100 number)
+    (let ((hundreds (/ number 100))
+          (remainder (mod number 100)))
+      (concat
+       (unless (= hundreds 1)
+         (slothbar-ethiopic--geez-under-100 hundreds))
+       (char-to-string #x137B)
+       (slothbar-ethiopic--geez-under-100 remainder)))))
+
+(defun slothbar-ethiopic-geez-numeral (number)
+  "Return NUMBER as Geʿez numerals."
+  (cond
+   ((zerop number) "0")
+   ((>= number 10000)
+    (let ((myriads (/ number 10000))
+          (remainder (mod number 10000)))
+      (concat
+       (unless (= myriads 1)
+         (slothbar-ethiopic--geez-under-10000 myriads))
+       (char-to-string #x137C)
+       (when (> remainder 0)
+         (slothbar-ethiopic--geez-under-10000 remainder)))))
+   (t (slothbar-ethiopic--geez-under-10000 number))))
+
 (defun slothbar-calendar--resolve-ethiopic (abs-date decoded _time _zone)
   "Build `format-time-string'-like spec for the Ethiopic calendar at ABS-DATE.
 ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
@@ -1448,6 +1489,7 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
       (?Y ,y ?0 t 4)
       (?y ,(mod (abs y) 100) ?0 t 2)
       (?C ,(floor y 100) ?0 t 2)
+      (?· ,(slothbar-ethiopic-geez-numeral y) nil nil)
       (?F ,(lambda (f w)
              (format "%s-%02d-%02d"
                      (slothbar-calendar-apply-modifiers y f (or w 4) ?0 t)
@@ -1478,6 +1520,7 @@ field widths, as well as the following Ethiopic-specific directives:
   %Y   Ethiopian Era year (Amete Mihret, 1 = 8 CE)
   %y   Two-digit year within century (00..99)
   %C   Century number (year / 100)
+  %·   Year in Geʿez numerals
   %F   ISO-style numeric Ethiopic date (YYYY-MM-DD)
   %D   Slash-delimited Ethiopic date (MM/DD/YY)
   %x   Slash-delimited Ethiopic date with 4-digit year (MM/DD/YYYY)
@@ -1486,10 +1529,73 @@ Any unrecognized directives (such as %u, %w, %H, %M, %S, %T, %Z, or %z)
 fall back to `format-time-string'."
   (slothbar-format-calendar-time-string 'ethiopic format-string time zone))
 
+(defun slothbar-ethiopic--month-start (year month)
+  "Return the absolute start of Ethiopic MONTH in YEAR."
+  (calendar-ethiopic-to-absolute (list month 1 year)))
+
+(defun slothbar-ethiopic--month-days (year month)
+  "Return the number of days in Ethiopic MONTH of YEAR."
+  (calendar-coptic-last-day-of-month month year))
+
+(defun slothbar-ethiopic--shift (year month delta)
+  "Return Ethiopic (YEAR MONTH) shifted by DELTA months."
+  (let ((month (+ month delta)))
+    (cond ((< month 1) (list (1- year) 13))
+          ((> month 13) (list (1+ year) 1))
+          (t (list year month)))))
+
+(defun slothbar-ethiopic--day-rows (rows)
+  "Translate numeric ROWS into the configured Ethiopic day style."
+  (if (eq slothbar-ethiopic-day-style 'geez)
+      (mapcar
+       (lambda (row)
+         (mapcar (lambda (day)
+                   (if (numberp day)
+                       (slothbar-ethiopic-geez-numeral day)
+                     day))
+                 row))
+       rows)
+    rows))
+
+(defun slothbar-ethiopic--view (year month)
+  "Return an Ethiopic month view for YEAR and MONTH."
+  (let* ((weekdays
+          (vconcat (mapcar (lambda (name)
+                             (substring name 0 (min 3 (length name))))
+                           (append slothbar-ethiopic-weekdays nil))))
+         (rows (slothbar-ethiopic--day-rows
+                (slothbar-calendar--grid-from-absolute
+                 (slothbar-ethiopic--month-start year month)
+                 (slothbar-ethiopic--month-days year month)
+                 0))))
+    (list :title (format "%s %d"
+                         (aref calendar-ethiopic-month-name-array (1- month))
+                         year)
+          :week-length 7
+          :week-start 0
+          :weekdays weekdays
+          :previous (slothbar-ethiopic--shift year month -1)
+          :next (slothbar-ethiopic--shift year month 1)
+          :rows rows)))
+
+(defun slothbar-ethiopic--current (time zone)
+  "Return the current Ethiopic (YEAR MONTH) for TIME and ZONE."
+  (let* ((decoded (decode-time time zone))
+         (raw-year (decoded-time-year decoded))
+         (cal-year (if (<= raw-year 0) (1- raw-year) raw-year))
+         (abs-date (calendar-absolute-from-gregorian
+                    (list (decoded-time-month decoded)
+                          (decoded-time-day decoded)
+                          cal-year)))
+         (ethiopic (calendar-ethiopic-from-absolute abs-date)))
+    (list (nth 2 ethiopic) (nth 0 ethiopic))))
+
 (slothbar-register-calendar
  'ethiopic
  :resolve-fn #'slothbar-calendar--resolve-ethiopic
- :format-fn #'slothbar-format-ethiopic-time-string)
+ :format-fn #'slothbar-format-ethiopic-time-string
+ :view-fn #'slothbar-ethiopic--view
+ :current-fn #'slothbar-ethiopic--current)
 
 ;;; French Republican Calendar
 
