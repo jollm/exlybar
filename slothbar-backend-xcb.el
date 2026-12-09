@@ -95,6 +95,7 @@
   pixmap
   width
   height
+  depth
   (configured nil)
   (done nil))
 
@@ -672,7 +673,8 @@ This is done in the xcb BACKEND."
            (foreground (slothbar-backend-xcb--foreground-pixel))
            (popup (slothbar-backend-xcb-popup--make
                    :backend backend :bar bar :window window :gc gc
-                   :pixmap pixmap :width width :height height))
+                   :pixmap pixmap :width width :height height
+                   :depth depth))
            (position (slothbar-backend-xcb--popup-position
                       bar x y width height))
            (popup-x (nth 0 position))
@@ -727,6 +729,59 @@ This is done in the xcb BACKEND."
       (xcb:flush connection)
       (setf (slothbar-backend-xcb-popup-configured popup) t)
       popup))))
+
+(defun slothbar-backend-xcb--rgba->zpixmap (data)
+  "Convert straight RGBA DATA to ZPixmap bytes for the X server."
+  (let ((out (make-string (length data) 0))
+        (lsb (bound-and-true-p xcb:lsb)))
+    (cl-loop for src from 0 below (length data) by 4
+             for dst = src do
+             (if lsb
+                 (progn
+                   (aset out dst (aref data (+ src 2)))
+                   (aset out (1+ dst) (aref data (1+ src)))
+                   (aset out (+ dst 2) (aref data src)))
+               (progn
+                 (aset out dst (aref data src))
+                 (aset out (1+ dst) (aref data (1+ src)))
+                 (aset out (+ dst 2) (aref data (+ src 2)))))
+             (aset out (+ dst 3) 0))
+    out))
+
+(cl-defmethod slothbar-backend-present-popup
+    ((backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup) frame)
+  "Present RGBA FRAME in POPUP on BACKEND."
+  (when-let* ((connection (slothbar-backend-xcb-connection backend))
+              (window (slothbar-backend-xcb-popup-window popup))
+              (pixmap (slothbar-backend-xcb-popup-pixmap popup))
+              (gc (slothbar-backend-xcb-popup-gc popup)))
+    (let* ((width (slothbar-backend-xcb-popup-width popup))
+           (height (slothbar-backend-xcb-popup-height popup))
+           (depth (slothbar-backend-xcb-popup-depth popup))
+           (data (slothbar-backend-xcb--rgba->zpixmap frame)))
+      (xcb:+request connection
+          (make-instance 'xcb:PutImage
+                         :format xcb:ImageFormat:ZPixmap
+                         :drawable pixmap
+                         :gc gc
+                         :width width
+                         :height height
+                         :dst-x 0
+                         :dst-y 0
+                         :left-pad 0
+                         :depth depth
+                         :data data))
+      (xcb:+request connection
+          (make-instance 'xcb:CopyArea
+                         :src-drawable pixmap
+                         :dst-drawable window
+                         :gc gc
+                         :src-x 0 :src-y 0
+                         :dst-x 0 :dst-y 0
+                         :width width
+                         :height height))
+      (xcb:flush connection)
+      t)))
 
 (cl-defmethod slothbar-backend-popup-surface
     ((_backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup))

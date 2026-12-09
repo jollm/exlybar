@@ -116,6 +116,27 @@ Return VALUE."
           (slothbar-smoke--check "X popup has a window"
                                  (slothbar-backend-popup-surface
                                   backend (slothbar-popup-state popup)))
+          (let ((frame (make-string (* 120 80 4) 0)))
+            (dotimes (i (* 120 80))
+              (aset frame (* i 4) 255)
+              (aset frame (1+ (* i 4)) 0)
+              (aset frame (+ (* i 4) 2) 0)
+              (aset frame (+ (* i 4) 3) 255))
+            (slothbar-popup-present popup frame)
+            (let* ((window (slothbar-backend-popup-surface
+                            backend (slothbar-popup-state popup)))
+                   (reply (xcb:+request-unchecked+reply
+                              (slothbar-xcb-connection)
+                            (make-instance 'xcb:GetImage
+                                           :format xcb:ImageFormat:ZPixmap
+                                           :drawable window
+                                           :x 0 :y 0
+                                           :width 1 :height 1
+                                           :plane-mask #xffffffff)))
+                   (data (vconcat (slot-value reply 'data))))
+              (slothbar-smoke--check "X popup presentation wrote red pixels"
+                                     (or (= 255 (aref data 0))
+                                         (= 255 (aref data 2))))))
           (slothbar-popup-destroy popup)
           (slothbar-smoke--check "X popup destroyed"
                                  (slothbar-popup-done-p popup)))
