@@ -63,6 +63,10 @@
 (require 'slothbar-draw-op)
 (require 'slothbar-render-xcb)
 
+(declare-function slothbar-popup--at-surface "slothbar-popup" (backend surface))
+(declare-function slothbar-popup-dispatch-motion "slothbar-popup" (backend surface x y))
+(declare-function slothbar-popup-dispatch-button "slothbar-popup" (backend surface x y button))
+
 (cl-defstruct
     (slothbar-backend-xcb
      (:include slothbar-backend)
@@ -824,6 +828,27 @@ This is done in the xcb BACKEND."
         (slothbar-backend-xcb-popup-configured popup) nil
         (slothbar-backend-xcb-popup-done popup) t))
 
+(defun slothbar-backend-xcb--refresh-popup-window (backend window)
+  "Copy the active popup backing pixmap to WINDOW on BACKEND."
+  (when (and (fboundp 'slothbar-popup--at-surface)
+             (fboundp 'slothbar-popup-state))
+    (when-let* ((popup (slothbar-popup--at-surface backend window))
+                (state (slothbar-popup-state popup))
+                (pixmap (slothbar-backend-xcb-popup-pixmap state))
+                (gc (slothbar-backend-xcb-popup-gc state))
+                (connection (slothbar-backend-xcb-connection backend)))
+      (xcb:+request connection
+          (make-instance 'xcb:CopyArea
+                         :src-drawable pixmap
+                         :dst-drawable window
+                         :gc gc
+                         :src-x 0 :src-y 0
+                         :dst-x 0 :dst-y 0
+                         :width (slothbar-backend-xcb-popup-width state)
+                         :height (slothbar-backend-xcb-popup-height state)))
+      (xcb:flush connection)
+      t)))
+
 ;;; Event handling
 
 (defun slothbar-backend-xcb--ensure-event-mask (backend win event)
@@ -893,19 +918,27 @@ DATA the event data"
   "Dispatch pointer motion event DATA on BACKEND."
   (let ((event (make-instance 'xcb:MotionNotify)))
     (xcb:unmarshal event data)
-    (let ((bar (slothbar-backend-xcb--bar-for-window
+    (let ((window (slot-value event 'event))
+          (bar (slothbar-backend-xcb--bar-for-window
                 backend (slot-value event 'event))))
-      (when bar
-        (with-slots ((x event-x) (y event-y)) event
-          (condition-case err
-              (run-hook-with-args 'slothbar-backend-pointer-motion-hook
-                                  backend bar x y)
-            (error
-             (slothbar--log-debug*
-              "pointer motion hook error: %S" err))))))))
+      (with-slots ((x event-x) (y event-y)) event
+        (if bar
+            (condition-case err
+                (run-hook-with-args 'slothbar-backend-pointer-motion-hook
+                                    backend bar x y)
+              (error
+               (slothbar--log-debug*
+                "pointer motion hook error: %S" err)))
+          (when (fboundp 'slothbar-popup-dispatch-motion)
+            (slothbar-popup-dispatch-motion backend window x y)))))))
 
-(defun slothbar-backend-xcb--on-LeaveNotify (backend _data _synthetic)
-  "Clear pointer hover state on BACKEND."
+(defun slothbar-backend-xcb--on-LeaveNotify (backend data _synthetic)
+  "Clear pointer hover state on BACKEND from DATA."
+  (let ((event (make-instance 'xcb:LeaveNotify)))
+    (xcb:unmarshal event data)
+    (when (fboundp 'slothbar-popup-dispatch-motion)
+      (slothbar-popup-dispatch-motion
+       backend (slot-value event 'event) nil nil)))
   (dolist (bar (slothbar-backend-bars backend))
     (condition-case err
         (run-hook-with-args 'slothbar-backend-pointer-motion-hook
@@ -918,34 +951,39 @@ DATA the event data"
   "Dispatch a pointer button press event DATA on BACKEND."
   (let ((event (make-instance 'xcb:ButtonPress)))
     (xcb:unmarshal event data)
-    (let ((bar (slothbar-backend-xcb--bar-for-window
+    (let ((window (slot-value event 'event))
+          (bar (slothbar-backend-xcb--bar-for-window
                 backend (slot-value event 'event))))
-      (when bar
-        (with-slots ((x event-x) (y event-y) detail) event
-          (let ((button (pcase detail
-                          (1 :left)
-                          (2 :middle)
-                          (3 :right)
-                          (4 :scroll-up)
-                          (5 :scroll-down))))
-            (when button
-              (condition-case err
-                  (run-hook-with-args
-                   'slothbar-backend-pointer-button-hook
-                   backend bar x y button)
-                (error
-                 (slothbar--log-debug*
-                  "pointer button hook error: %S" err))))))))))
+      (with-slots ((x event-x) (y event-y) detail) event
+        (let ((button (pcase detail
+                        (1 :left)
+                        (2 :middle)
+                        (3 :right)
+                        (4 :scroll-up)
+                        (5 :scroll-down))))
+          (when button
+            (if bar
+                (condition-case err
+                    (run-hook-with-args
+                     'slothbar-backend-pointer-button-hook
+                     backend bar x y button)
+                  (error
+                   (slothbar--log-debug*
+                    "pointer button hook error: %S" err)))
+              (when (fboundp 'slothbar-popup-dispatch-button)
+                (slothbar-popup-dispatch-button
+                 backend window x y button)))))))))
 
 (defun slothbar-backend-xcb--on-Expose (data _synthetic)
-  "Redraw the exposed bar and restart the refresh timer.
+  "Redraw the exposed bar or popup and restart the refresh timer.
 DATA is the X Expose event."
   (slothbar--log-debug* "slothbar received expose %s" data)
   (let* ((event (make-instance 'xcb:Expose))
          (_ (xcb:unmarshal event data))
+         (window (slot-value event 'window))
          (bar (and slothbar--backend
                    (slothbar-backend-xcb--bar-for-window
-                    slothbar--backend (slot-value event 'window)))))
+                    slothbar--backend window))))
     (when bar
       (dolist (m (slothbar-module-list bar))
         (when (slothbar-module-p m)
@@ -954,7 +992,9 @@ DATA is the X Expose event."
                    (lambda ()
                      (when (and slothbar--backend
                                 (memq bar slothbar--bars))
-                       (slothbar-refresh-modules nil bar))))))
+                       (slothbar-refresh-modules nil bar)))))
+    (when slothbar--backend
+      (slothbar-backend-xcb--refresh-popup-window slothbar--backend window)))
   (when slothbar--enabled
     (when slothbar--module-refresh-timer
       (slothbar--log-debug* "slothbar restarting module refresh timer")
