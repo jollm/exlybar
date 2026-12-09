@@ -235,7 +235,8 @@
   (configured nil)
   (done nil)
   pool
-  buffers)
+  buffers
+  frame)
 
 (cl-defmethod cl-print-object
     ((surface slothbar-backend-wayland-surface) stream)
@@ -965,6 +966,7 @@ OPACITY defaults to 1.0 and may be any finite number."
           (cl-find-if #'elwl-shm-buffer-free-p
                       (slothbar-backend-wayland-popup-buffers popup))))
     (when buffer
+      (setf (slothbar-backend-wayland-popup-frame popup) frame)
       (elwl-shm-buffer-write
        buffer
        (slothbar-backend-wayland--rgba->bgra
@@ -979,6 +981,14 @@ OPACITY defaults to 1.0 and may be any finite number."
        :damage (list 0 0 width height)
        :x 0 :y 0)
       t)))
+
+(cl-defmethod slothbar-backend-set-popup-opacity
+    ((backend slothbar-backend-wayland) (popup slothbar-backend-wayland-popup)
+     opacity)
+  "Re-present POPUP with OPACITY on BACKEND."
+  (when-let* ((frame (slothbar-backend-wayland-popup-frame popup)))
+    (let ((slothbar-popup-opacity opacity))
+      (slothbar-backend-present-popup backend popup frame))))
 
 (cl-defmethod slothbar-backend-destroy-popup
     ((_backend slothbar-backend-wayland) (popup slothbar-backend-wayland-popup))

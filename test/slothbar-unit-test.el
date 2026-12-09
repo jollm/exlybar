@@ -2942,6 +2942,22 @@
   (should (<= 0 slothbar-popup-opacity))
   (should (<= slothbar-popup-opacity 1)))
 
+(ert-deftest slothbar-unit-popup-opacity-watcher ()
+  "Opacity changes are forwarded to every active popup backend."
+  (let* ((popup (slothbar-popup--make :backend 'fake :state 'state))
+         (slothbar-popup--active (list popup))
+         (calls nil))
+    (cl-letf (((symbol-function 'slothbar-backend-set-popup-opacity)
+               (lambda (backend state opacity)
+                 (push (list backend state opacity) calls))))
+      (slothbar-popup--watch-opacity
+       'slothbar-popup-opacity 0.25 'set nil)
+      (should (equal calls '((fake state 0.25))))
+      (setq calls nil)
+      (slothbar-popup--watch-opacity
+       'slothbar-popup-opacity 0.25 'let nil)
+      (should-not calls))))
+
 (ert-deftest slothbar-unit-wayland-popup-opacity ()
   "Wayland popup conversion applies opacity and premultiplies ARGB."
   (skip-unless (require 'slothbar-backend-wayland nil t))

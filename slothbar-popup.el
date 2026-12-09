@@ -42,6 +42,21 @@ Backends may clamp or approximate it depending on display capabilities."
   :type '(number :tag "Opacity")
   :group 'slothbar)
 
+(defun slothbar-popup--watch-opacity (_symbol newval operation where)
+  "Update active popups when `slothbar-popup-opacity' changes.
+NEWVAL is the new opacity; OPERATION and WHERE filter for direct sets."
+  (when (and (eq operation 'set) (null where))
+    (dolist (popup (copy-sequence slothbar-popup--active))
+      (when (slothbar-popup-state popup)
+        (ignore-errors
+          (slothbar-backend-set-popup-opacity
+           (slothbar-popup-backend popup)
+           (slothbar-popup-state popup)
+           newval))))))
+
+(add-variable-watcher 'slothbar-popup-opacity
+                      #'slothbar-popup--watch-opacity)
+
 (defvar slothbar-popup--active nil
   "Popups currently eligible for pointer input.")
 

@@ -158,6 +158,13 @@ FRAME is a logical-width-by-logical-height unibyte RGBA string.")
   "Default: no popup presentation."
   nil)
 
+(cl-defgeneric slothbar-backend-set-popup-opacity (backend popup opacity)
+  "Apply OPACITY to a live POPUP on BACKEND.")
+
+(cl-defmethod slothbar-backend-set-popup-opacity ((_backend t) (_popup t) _opacity)
+  "Default: this backend cannot update popup opacity."
+  nil)
+
 (cl-defgeneric slothbar-backend-destroy-popup (backend popup)
   "Destroy BACKEND's POPUP.")
 
