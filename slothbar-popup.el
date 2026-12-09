@@ -35,6 +35,13 @@
   done-function
   (destroyed nil))
 
+(defcustom slothbar-popup-opacity 1.0
+  "Opacity for slothbar popups.
+The value ranges from 0.0 (fully transparent) to 1.0 (fully opaque).
+Backends may clamp or approximate it depending on display capabilities."
+  :type '(number :tag "Opacity")
+  :group 'slothbar)
+
 (defvar slothbar-popup--active nil
   "Popups currently eligible for pointer input.")
 

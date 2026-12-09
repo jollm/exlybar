@@ -2936,6 +2936,12 @@
   (should (equal '(2027 1) (slothbar-date--month-shift 2026 12 1)))
   (should (equal '(2025 12) (slothbar-date--month-shift 2026 1 -1))))
 
+(ert-deftest slothbar-unit-popup-opacity-default ()
+  "Popup opacity defaults to fully opaque and is in the documented range."
+  (should (boundp 'slothbar-popup-opacity))
+  (should (<= 0 slothbar-popup-opacity))
+  (should (<= slothbar-popup-opacity 1)))
+
 (ert-deftest slothbar-unit-date-current-day ()
   "The date view records the current day only for the current month."
   (let ((module (slothbar-date-create))
