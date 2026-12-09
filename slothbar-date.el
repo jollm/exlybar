@@ -104,25 +104,24 @@ See `slothbar-color-zone'"
   :type 'string
   :group 'slothbar-date)
 
-(defcustom slothbar-date-format-time-string-fn #'format-time-string
-  "The `format-time-string' function that formats `slothbar-date-format'.
-The default is `format-time-string'.  The function provided should take
-the same arguments as `format-time-string'."
+(defcustom slothbar-date-preferred-calendar 'gregorian
+  "A lookup symbol in `slothbar-calendar-registry' for :format-fn and :view-fn.
+The default is gregorian.  To register a custom calendar, use
+`slothbar-register-calendar'.  A nil value implies gregorian."
   :type '(radio
-          (function-item format-time-string)
-          (function-item slothbar-format-gregorian-time-string)
-          (function-item slothbar-format-bahai-time-string)
-          (function-item slothbar-format-chinese-time-string)
-          (function-item slothbar-format-coptic-time-string)
-          (function-item slothbar-format-ethiopic-time-string)
-          (function-item slothbar-format-french-time-string)
-          (function-item slothbar-format-hebrew-time-string)
-          (function-item slothbar-format-islamic-time-string)
-          (function-item slothbar-format-iso-time-string)
-          (function-item slothbar-format-julian-time-string)
-          (function-item slothbar-format-mayan-time-string)
-          (function-item slothbar-format-persian-time-string)
-          (function :tag "Custom formatter"))
+          (const bahai)
+          (const chinese)
+          (const coptic)
+          (const ethiopic)
+          (const french)
+          (const gregorian)
+          (const hebrew)
+          (const islamic)
+          (const iso)
+          (const julian)
+          (const mayan)
+          (const persian)
+          (symbol :tag "Custom calendar"))
   :group 'slothbar-date)
 
 (defsubst slothbar-date--construct-format (y-m-d h-m-s)
@@ -143,7 +142,7 @@ parts).  Nil for either value means not to include it."
   `((default . ,slothbar-date--default-format)
     (short . ,(slothbar-date--construct-format "%a %e %b." "%H:%M"))
     (long . ,(slothbar-date--construct-format "%A, %e %B %·" "· %H:%M"))
-    (iso . ,(slothbar-date--construct-format "%Y-%m-%d" "%H:%M"))
+    (iso . (,(slothbar-date--construct-format "%Y-%m-%d" "%H:%M") iso))
     (time . ,(slothbar-date--construct-format nil "%H:%M")))
   "Ordered format presets cycled by date-module scroll actions.
 Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
@@ -159,6 +158,7 @@ Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
   "A date/time module."
   (format-index 0 :type 'integer)
   (calendar nil :type 'symbol)
+  (preferred-calendar nil :type 'symbol)
   (calendar-popup nil)
   (calendar-year nil :type 'integer)
   (calendar-month nil :type 'integer)
@@ -195,11 +195,14 @@ ZONE-COLOR the color code as determined by `slothbar-color-zone'"
               (slothbar-format-calendar-time-string
                calendar format-string time zone))))))
 
-(defun slothbar-date--calendar-string-fn-or-default (calendar)
-  "Return a format-time-string-fn for CALENDAR or the default if none is found."
+(defun slothbar-date--calendar-string-fn-or-default (m calendar)
+  "Return a format time fn for M and CALENDAR or the default if none is found."
   (if-let* ((time-fn (slothbar-date--calendar-string-fn calendar)))
       time-fn
-    slothbar-date-format-time-string-fn))
+    (slothbar-date--calendar-string-fn
+     (or (slothbar-date-preferred-calendar m)
+         slothbar-date-preferred-calendar
+         'gregorian))))
 
 (defun slothbar-date--first-weekday (year month)
   "Return the weekday number for the first day of YEAR and MONTH.
@@ -232,7 +235,7 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
 (defun slothbar-date-format-format (m)
   "This is the default format-fn that is applied to module M's format."
   (apply (slothbar-date--calendar-string-fn-or-default
-          (slothbar-date-calendar m))
+          m (slothbar-date-calendar m))
    (format-spec (slothbar-module-format m)
                 (slothbar-date--format-fn-spec (slothbar-date--zone-color)) t)
    nil))
@@ -273,9 +276,10 @@ Interactively, cycle by numeric prefix arg positions (default 1)."
     (slothbar-date--cycle-format m arg)))
 
 (defun slothbar-date-set-current-calendar (calendar)
-  "Set `slothbar-date-calendar' on a visible date module to CALENDAR.
-Interactively, complete from the set of calendars in
-`slothbar-calendar-registry'."
+  "Set the preferred calendar on a visible date module to CALENDAR.
+This sets the module's preferred calendar.  An explicitly set
+`slothbar-date-calendar' still takes precedence.  Interactively,
+complete from the set of calendars in `slothbar-calendar-registry'."
   (interactive
    (list (intern (completing-read
                   "Calendar: "
@@ -286,7 +290,7 @@ Interactively, complete from the set of calendars in
     (unless (gethash calendar slothbar-calendar-registry)
       (user-error "Unknown calendar: %s" calendar))
     (when-let* ((m (slothbar-module--find-visible-by-name "date")))
-      (setf (slothbar-date-calendar m) calendar
+      (setf (slothbar-date-preferred-calendar m) calendar
             (slothbar-module-needs-refresh? m) t))))
 
 (cl-defmethod slothbar-module-action ((m slothbar-date) action _x _y)
@@ -653,10 +657,22 @@ right edge."
         module-x
       (- (+ module-x module-width) popup-width))))
 
+(defsubst slothbar-date--select-calendar (m)
+  "Select a calendar for M with fallback semantics.
+In order of preference:
+- `slothbar-date-calendar' slot
+- `slothbar-date-preferred-calendar' slot
+- `slothbar-date-preferred-calendar'
+- gregorian"
+  (or (slothbar-date-calendar m)
+      (slothbar-date-preferred-calendar m)
+      slothbar-date-preferred-calendar
+      'gregorian))
+
 (defun slothbar-date--calendar-sync (m)
   "Synchronize M's calendar year/month with its selected calendar.
 Clear stale Gregorian state when the calendar changes."
-  (let* ((calendar (or (slothbar-date-calendar m) 'gregorian))
+  (let* ((calendar (slothbar-date--select-calendar m))
          (context (slothbar-date-calendar-context m)))
     (unless (eq context calendar)
       (let ((current (slothbar-calendar-current-year-month calendar)))
@@ -739,8 +755,7 @@ OPERATION and WHERE limit this to direct set operations."
                         (slothbar-calendar-view-previous view))))
     (setf (slothbar-date-calendar-year m) (nth 0 target)
           (slothbar-date-calendar-month m) (nth 1 target)
-          (slothbar-date-calendar-context m)
-          (or (slothbar-date-calendar m) 'gregorian))
+          (slothbar-date-calendar-context m) (slothbar-date--select-calendar m))
     (slothbar-date--calendar-refresh m)
     t))
 
@@ -772,7 +787,7 @@ OPERATION and WHERE limit this to direct set operations."
     (let ((view (slothbar-date--calendar-view m)))
       (unless view
         (message "Calendar view unavailable for %s"
-                 (or (slothbar-date-calendar m) 'gregorian)))
+                 (slothbar-date--select-calendar m)))
       (when (and bar view)
         (pcase-let* ((`(,width ,height ,cell ,row-height)
                       (slothbar-date--calendar-geometry view))
@@ -832,7 +847,7 @@ OPERATION and WHERE limit this to direct set operations."
 (cl-defmethod slothbar-module-update-status ((m slothbar-date))
   "Poll the wifi status and check whether to update the M's text."
   (let* ((date (apply (slothbar-date--calendar-string-fn-or-default
-                       (slothbar-date-calendar m))
+                       m (slothbar-date-calendar m))
                       (slothbar-module-format m) nil)))
     (unless (equal date (slothbar-module-text m))
       (setf
@@ -971,7 +986,7 @@ Return nil when the calendar has no view implementation."
 (defun slothbar-date--calendar-view (m)
   "Return M's normalized calendar view for its current year/month."
   (slothbar-date--calendar-sync m)
-  (let ((calendar (or (slothbar-date-calendar m) 'gregorian))
+  (let ((calendar (slothbar-date--select-calendar m))
         (year (slothbar-date-calendar-year m))
         (month (slothbar-date-calendar-month m)))
     (when (and year month)
@@ -1026,7 +1041,8 @@ while space-padding (`_') pads the final signed string to WIDTH."
 
 (defun slothbar-calendar-sunset-rollover (time zone)
   "Advance TIME by 1 calendar day if time in ZONE is at or after sunset.
-Requires `calendar-latitude' and `calendar-longitude' to be configured."
+Requires variable `calendar-latitude' and variable `calendar-longitude'
+to be configured."
   (if (not (and (bound-and-true-p calendar-latitude)
                 (bound-and-true-p calendar-longitude)))
       time
@@ -1189,11 +1205,12 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
 (defun slothbar-format-bahai-time-string (format-string &optional time zone)
   "Format TIME according to FORMAT-STRING using the Bahá’í (Badí’) calendar.
 
-This is a convenience wrapper around `slothbar-format-calendar-time-string' for
-the `bahai' calendar backend.  Uses `my-calendar-sunset-rollover' to
-advance the date and weekday at local sunset when `calendar-latitude' and
-`calendar-longitude' are set.  TIME and ZONE have the same meanings as in
-`format-time-string'.
+This is a convenience wrapper around
+`slothbar-format-calendar-time-string' for the `bahai' calendar backend.
+Uses `my-calendar-sunset-rollover' to advance the date and weekday at
+local sunset when variable `calendar-latitude' and variable
+`calendar-longitude' are set.  TIME and ZONE have the same meanings as
+in `format-time-string'.
 
 Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
 field widths, as well as the following Bahá’í-specific directives:
@@ -2233,9 +2250,9 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
 
 This is a convenience wrapper around
 `slothbar-format-calendar-time-string' for the `hebrew' calendar
-backend.  Uses `slothbar-calendar-sunset-rollover' when
-`calendar-latitude' and `calendar-longitude' are set.  TIME and ZONE
-have the same meanings as in `format-time-string'.
+backend.  Uses `slothbar-calendar-sunset-rollover' when variable
+`calendar-latitude' and variable `calendar-longitude' are set.  TIME and
+ZONE have the same meanings as in `format-time-string'.
 
 Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
 field widths, as well as the following Hebrew-specific directives:
@@ -2434,9 +2451,9 @@ ABS-DATE is absolute from gregorian and DECODED is the `decode-time' timestamp."
 
 This is a convenience wrapper around
 `slothbar-format-calendar-time-string' for the `islamic' calendar
-backend.  Uses `slothbar-calendar-sunset-rollover' when
-`calendar-latitude' and `calendar-longitude' are set.  TIME and ZONE
-have the same meanings as in `format-time-string'.
+backend.  Uses `slothbar-calendar-sunset-rollover' when variable
+`calendar-latitude' and variable `calendar-longitude' are set.  TIME and
+ZONE have the same meanings as in `format-time-string'.
 
 Supports standard `format-time-string' flags (`-', `_', `0', `^', `#') and
 field widths, as well as the following Islamic-specific directives:

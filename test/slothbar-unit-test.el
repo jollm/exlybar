@@ -3385,15 +3385,21 @@
       (should refreshed))))
 
 (ert-deftest slothbar-unit-date-set-current-calendar ()
-  "Interactive calendar values are coerced from strings to symbols."
+  "Interactive calendar values are coerced and set the module preference."
   (let ((module (slothbar-date-create)))
     (cl-letf (((symbol-function 'slothbar-module--find-visible-by-name)
                (lambda (_name) module)))
       (slothbar-date-set-current-calendar "julian")
-      (should (eq 'julian (slothbar-date-calendar module)))
+      (should (eq 'julian (slothbar-date-preferred-calendar module)))
+      (should (null (slothbar-date-calendar module)))
       (should (slothbar-module-needs-refresh? module))
       (slothbar-date-set-current-calendar 'persian)
-      (should (eq 'persian (slothbar-date-calendar module))))))
+      (should (eq 'persian (slothbar-date-preferred-calendar module)))
+      (should (null (slothbar-date-calendar module)))
+      (setf (slothbar-date-calendar module) 'islamic)
+      (slothbar-date-set-current-calendar 'julian)
+      (should (eq 'julian (slothbar-date-preferred-calendar module)))
+      (should (eq 'islamic (slothbar-date-calendar module))))))
 
 (ert-deftest slothbar-unit-date-cycle-current-format ()
   "The interactive date-format command cycles the selected visible module."
@@ -3455,27 +3461,47 @@
     (should (null (slothbar-date-calendar-month m)))))
 
 (ert-deftest slothbar-unit-date-invalid-calendar-warning ()
-  "An unknown preset calendar warns while cycling, then falls back silently."
+  "An unknown preset calendar warns, then uses the preferred calendar."
   (let ((m (slothbar-date-create))
         (warnings 0)
         (slothbar-date-formats '((plain . "TIME")
-                                 (bad . ("TIME" no-such-calendar))))
-        (slothbar-date-format-time-string-fn
-         (lambda (&rest _) "fallback")))
+                                 (bad . ("%Y" no-such-calendar))))
+        (slothbar-date-preferred-calendar 'gregorian))
     (cl-letf (((symbol-function 'display-warning)
                (lambda (&rest _) (cl-incf warnings))))
       (slothbar-module-action m :scroll-down nil nil)
       (should (= 1 warnings))
       (should (eq 'no-such-calendar (slothbar-date-calendar m)))
-      (should (equal "fallback" (slothbar-date-format-format m)))
+      (let ((formatted (slothbar-date-format-format m)))
+        (should (and (= 4 (length formatted))
+                     (cl-every (lambda (char) (and (>= char ?0) (<= char ?9))) formatted))))
       (should (= 1 warnings)))))
 
-(ert-deftest slothbar-unit-date-custom-formatter ()
-  "The date module uses its configurable time-string function."
-  (let ((slothbar-date-format-time-string-fn
-         (lambda (_format &optional _time _zone) "custom-date")))
-    (should (equal "custom-date"
-                   (slothbar-date-format-format (slothbar-date-create))))))
+(ert-deftest slothbar-unit-date-preferred-formatter ()
+  "The module preferred calendar controls formatting until overridden."
+  (let ((m (slothbar-date-create))
+        (slothbar-date-preferred-calendar 'persian))
+    (setf (slothbar-date-preferred-calendar m) 'julian
+          (slothbar-module-format m) "%·")
+    (should (string-match-p "[IVX]" (slothbar-date-format-format m)))
+    (setf (slothbar-date-calendar m) 'persian)
+    (should (string-match-p "[۰-۹]" (slothbar-date-format-format m)))))
+
+(ert-deftest slothbar-unit-date-preferred-calendar-precedence ()
+  "Explicit calendar beats module preference, then global preference."
+  (let ((m (slothbar-date-create))
+        (slothbar-date-preferred-calendar 'bahai))
+    (should (eq 'bahai (slothbar-date--select-calendar m)))
+    (setf (slothbar-date-preferred-calendar m) 'julian)
+    (should (eq 'julian (slothbar-date--select-calendar m)))
+    (setf (slothbar-date-calendar m) 'persian)
+    (should (eq 'persian (slothbar-date--select-calendar m)))
+    (setf (slothbar-date-calendar m) nil)
+    (should (eq 'julian (slothbar-date--select-calendar m)))
+    (setf (slothbar-date-preferred-calendar m) nil)
+    (should (eq 'bahai (slothbar-date--select-calendar m)))
+    (setq slothbar-date-preferred-calendar nil)
+    (should (eq 'gregorian (slothbar-date--select-calendar m)))))
 
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here
