@@ -4,6 +4,35 @@
 All notable changes to slothbar are recorded here. Slothbar is pre-1.0, so
 internal and configuration APIs may still change between releases.
 
+* 0.34.0 - 2026-12-08
+
+** Date module and calendar views
+
+*** Added
+
+- Add popup calendar views for Gregorian, Bahá’í, Chinese, Coptic,
+  Ethiopic, French Republican, Hebrew, Islamic, ISO, Julian, Mayan, and
+  Persian calendars.
+- Add month and week navigation, right-to-left calendar grids, and the
+  shared `calendar-week-start-day` preference for Gregorian, Julian, and
+  Islamic views.
+- Add a current-day highlight and sparkle marker to ordinary month grids,
+  plus ISO-specific current-cell highlighting.
+- Add calendar-specific numeral styles for Bahá’í, Chinese, Coptic,
+  Ethiopic, Hebrew, Islamic, Julian, Mayan, and Persian views.
+- Add `%·` as the calendar-native year representation.  E.g., Gregorian uses
+  Roman numerals and Mayan uses a three-place tun-level Long Count.
+- Add `slothbar-date-preferred-calendar` and the per-module
+  `preferred-calendar` slot.  Precedence is explicit module calendar,
+  module preference, global preference, then Gregorian.
+- Add interactive calendar selection and format cycling.
+
+*** Tests
+
+- Add unit coverage for every calendar view, calendar-specific numeral
+  styles, preferred-calendar precedence, week-start changes, current-day
+  highlighting, ISO current cells, and date formatter selection.
+
 * 0.33.0 - 2026-11-20
 
 ** Wayland tray and dbusmenu
