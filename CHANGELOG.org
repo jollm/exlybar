@@ -33,6 +33,26 @@ internal and configuration APIs may still change between releases.
   styles, preferred-calendar precedence, week-start changes, current-day
   highlighting, ISO current cells, and date formatter selection.
 
+** XCB popups and text rendering
+
+*** Added
+
+- Add override-redirect XCB popup windows with backing pixmaps, RGBA-to-
+  ZPixmap presentation, pointer motion/button routing, Expose repainting,
+  monitor-aware positioning, vertical clamping, and explicit stacking above
+  the bar.
+- Add pointer-grab modality and outside-click dismissal for XCB popups.
+- Add Xvfb smoke coverage for popup capability, lifecycle, presentation,
+  screen clamping, and teardown.
+
+*** Fixed
+
+- Key XCB glyphset entries by character and raster configuration instead of
+  character code alone, preventing different font/size variants of the same
+  character from overwriting one another.
+- Align XCB glyph origins with the XRender rule that glyph-set offsets are
+  subtracted from the requested origin, matching Wayland's text baseline.
+
 * 0.33.0 - 2026-11-20
 
 ** Wayland tray and dbusmenu
