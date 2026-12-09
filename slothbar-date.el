@@ -142,7 +142,7 @@ parts).  Nil for either value means not to include it."
   `((default . ,slothbar-date--default-format)
     (short . ,(slothbar-date--construct-format "%a %e %b." "%H:%M"))
     (long . ,(slothbar-date--construct-format "%A, %e %B %·" "· %H:%M"))
-    (iso . (,(slothbar-date--construct-format "%Y-%m-%d" "%H:%M") iso))
+    (iso . (,(slothbar-date--construct-format "%F" "%H:%M") iso))
     (time . ,(slothbar-date--construct-format nil "%H:%M")))
   "Ordered format presets cycled by date-module scroll actions.
 Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
@@ -562,6 +562,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          (tint-color (slothbar-menu--mix-color foreground background 0.10))
          (separator-color (slothbar-menu--mix-color foreground background 0.35))
          (current-day (slothbar-calendar-view-current-day view))
+         (current-cell (slothbar-calendar-view-current-cell view))
          (current-color (slothbar-menu--mix-color foreground background 0.18))
          (seen 0))
     (slothbar-menu--fill frame width height background)
@@ -620,7 +621,10 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                       (cell-y (+ weekday-y (* row-height (1+ row-index)))))
                  (when (or (numberp day) (stringp day))
                    (cl-incf seen)
-                   (when (and current-day (= seen current-day))
+                   (when (or (and current-day (= seen current-day))
+                             (and current-cell
+                                  (= row-index (car current-cell))
+                                  (= col (cdr current-cell))))
                      (slothbar-menu--fill-row
                       frame width cell-x cell-y cell row-height current-color))
                    (let ((label (if (numberp day)
@@ -895,7 +899,8 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
   cell-months
   mayan
   rtl
-  current-day)
+  current-day
+  current-cell)
 
 (defun slothbar-calendar--normalize-view (view)
   "Normalize VIEW plist into a `slothbar-calendar-view', or return nil."
@@ -916,7 +921,8 @@ ARGS are :rollover-fn, :resolve-fn, :format-fn, :view-fn, and
      :cell-months (plist-get view :cell-months)
      :mayan (plist-get view :mayan)
      :rtl (plist-get view :rtl)
-     :current-day (plist-get view :current-day))))
+     :current-day (plist-get view :current-day)
+     :current-cell (plist-get view :current-cell))))
 
 (defun slothbar-calendar--grid-from-absolute (first-absolute days week-start)
   "Return a week grid for DAYS days starting at FIRST-ABSOLUTE.
@@ -2653,7 +2659,13 @@ fall back to `format-time-string'."
          (first-year (nth 2 first-iso))
          (first-week (nth 0 first-iso))
          (last-year (nth 2 last-iso))
-         (last-week (nth 0 last-iso)))
+         (last-week (nth 0 last-iso))
+         (today (calendar-absolute-from-gregorian (calendar-current-date)))
+         (panel-end (+ start (* 7 week-count) -1))
+         (current-cell
+          (when (<= start today panel-end)
+            (let ((offset (- today start)))
+              (cons (/ offset 7) (1+ (mod offset 7)))))))
     (dotimes (row week-count)
       (let* ((row-start (+ start (* row 7)))
              (iso (calendar-iso-from-absolute row-start))
@@ -2681,7 +2693,8 @@ fall back to `format-time-string'."
           :first-week first-week
           :week-count week-count
           :week-label-column t
-          :cell-months (nreverse months))))
+          :cell-months (nreverse months)
+          :current-cell current-cell)))
 
 (slothbar-register-calendar
  'iso

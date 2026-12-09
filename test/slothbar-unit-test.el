@@ -2811,6 +2811,16 @@
                  '((nil 12 12 12 12 1 1 1)
                    (nil 12 12 12 12 12 12 12))))))
 
+(ert-deftest slothbar-unit-calendar-iso-current-cell ()
+  "ISO panels mark today's date only when it is inside the panel."
+  (cl-letf (((symbol-function 'calendar-current-date)
+             (lambda () '(12 5 2026))))
+    (let ((view (slothbar-calendar-view 'iso 2026 49)))
+      (should (equal '(0 . 6)
+                     (slothbar-calendar-view-current-cell view))))
+    (let ((view (slothbar-calendar-view 'iso 2026 1)))
+      (should-not (slothbar-calendar-view-current-cell view)))))
+
 (ert-deftest slothbar-unit-calendar-current-iso ()
   "ISO current-date resolution returns the ISO week-year and week."
   (should (equal '(2026 49)
