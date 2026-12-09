@@ -66,6 +66,9 @@
 (declare-function slothbar-popup--at-surface "slothbar-popup" (backend surface))
 (declare-function slothbar-popup-dispatch-motion "slothbar-popup" (backend surface x y))
 (declare-function slothbar-popup-dispatch-button "slothbar-popup" (backend surface x y button))
+(declare-function slothbar-popup-state "slothbar-popup" (popup))
+(declare-function slothbar-popup-done-function "slothbar-popup" (popup))
+(declare-function slothbar-popup-destroy "slothbar-popup" (popup))
 
 (cl-defstruct
     (slothbar-backend-xcb
@@ -730,6 +733,7 @@ This is done in the xcb BACKEND."
       (slothbar-render-fill-rectangle connection gc pixmap width height)
       (xcb:+request connection
           (make-instance 'xcb:MapWindow :window window))
+      (slothbar-backend-xcb--grab-popup-pointer connection window)
       (xcb:flush connection)
       (setf (slothbar-backend-xcb-popup-configured popup) t)
       popup))))
@@ -807,6 +811,8 @@ This is done in the xcb BACKEND."
   "Destroy POPUP's X window and pixel resources in BACKEND."
   (let ((connection (slothbar-backend-xcb-connection backend)))
     (when connection
+      (xcb:+request connection
+          (make-instance 'xcb:UngrabPointer :time 0))
       (let ((window (slothbar-backend-xcb-popup-window popup)))
         (when window
           (xcb:+request connection
@@ -914,6 +920,37 @@ DATA the event data"
             (eql window (slothbar-backend-xcb-surface-window surface)))))
    (slothbar-backend-bars backend)))
 
+(defun slothbar-backend-xcb--popup-for-window (backend window)
+  "Return the active popup on BACKEND at WINDOW."
+  (when (fboundp 'slothbar-popup--at-surface)
+    (slothbar-popup--at-surface backend window)))
+
+(defun slothbar-backend-xcb--dismiss-popup (backend window)
+  "Dismiss the popup at WINDOW on BACKEND."
+  (when-let* ((popup (slothbar-backend-xcb--popup-for-window backend window))
+              (done (slothbar-popup-done-function popup)))
+    (funcall done))
+  (when-let* ((popup (slothbar-backend-xcb--popup-for-window backend window)))
+    (when (slothbar-popup-state popup)
+      (slothbar-popup-destroy popup))))
+
+(defun slothbar-backend-xcb--grab-popup-pointer (connection window)
+  "Grab the pointer for popup WINDOW on CONNECTION."
+  (xcb:+request connection
+      (make-instance 'xcb:GrabPointer
+                     :owner-events 0
+                     :grab-window window
+                     :event-mask (logior xcb:EventMask:ButtonPress
+                                         xcb:EventMask:ButtonRelease
+                                         xcb:EventMask:PointerMotion
+                                         xcb:EventMask:EnterWindow
+                                         xcb:EventMask:LeaveWindow)
+                     :pointer-mode xcb:GrabMode:Async
+                     :keyboard-mode xcb:GrabMode:Async
+                     :confine-to 0
+                     :cursor 0
+                     :time 0)))
+
 (defun slothbar-backend-xcb--on-MotionNotify (backend data _synthetic)
   "Dispatch pointer motion event DATA on BACKEND."
   (let ((event (make-instance 'xcb:MotionNotify)))
@@ -970,9 +1007,15 @@ DATA the event data"
                   (error
                    (slothbar--log-debug*
                     "pointer button hook error: %S" err)))
-              (when (fboundp 'slothbar-popup-dispatch-button)
-                (slothbar-popup-dispatch-button
-                 backend window x y button)))))))))
+              (when-let* ((popup (slothbar-backend-xcb--popup-for-window
+                                  backend window))
+                          (state (slothbar-popup-state popup)))
+                (if (and (>= x 0) (< x (slothbar-backend-xcb-popup-width state))
+                         (>= y 0) (< y (slothbar-backend-xcb-popup-height state)))
+                    (when (fboundp 'slothbar-popup-dispatch-button)
+                      (slothbar-popup-dispatch-button
+                       backend window x y button))
+                  (slothbar-backend-xcb--dismiss-popup backend window))))))))))
 
 (defun slothbar-backend-xcb--on-Expose (data _synthetic)
   "Redraw the exposed bar or popup and restart the refresh timer.
