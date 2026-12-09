@@ -2944,6 +2944,22 @@
   (should (boundp 'slothbar-popup-background-opacity))
   (should (null slothbar-popup-background-opacity)))
 
+(ert-deftest slothbar-unit-popup-background-alpha ()
+  "Background opacity resolves to an 8-bit alpha value."
+  (let ((slothbar-popup-background-opacity nil))
+    (should (= 255 (slothbar-popup--background-alpha))))
+  (let ((slothbar-popup-background-opacity 0.5))
+    (should (= 128 (slothbar-popup--background-alpha))))
+  (let ((slothbar-popup-background-opacity 2.0))
+    (should (= 255 (slothbar-popup--background-alpha)))))
+
+(ert-deftest slothbar-unit-menu-fill-background-alpha ()
+  "Menu background fills honor an explicit alpha byte."
+  (let ((frame (make-string 4 0))
+        (color (slothbar-color-from-name "red")))
+    (slothbar-menu--fill frame 1 1 color 128)
+    (should (= 128 (aref frame 3)))))
+
 (ert-deftest slothbar-unit-popup-opacity-watcher ()
   "Opacity changes are forwarded to every active popup backend."
   (let* ((popup (slothbar-popup--make :backend 'fake :state 'state))

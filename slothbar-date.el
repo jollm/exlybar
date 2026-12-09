@@ -421,6 +421,7 @@ rendering share one cell width."
                          (slothbar-color-from-name "#000000")))
          (foreground (or (slothbar--foreground-color)
                          (slothbar-color-from-name "#ffffff")))
+         (background-alpha (slothbar-popup--background-alpha))
          (muted (slothbar-menu--mix-color foreground background 0.45))
          (padding slothbar-menu-padding)
          (gap slothbar-date-calendar-column-gap)
@@ -440,7 +441,7 @@ rendering share one cell width."
          (heading-y (* row-height (length title-lines)))
          (body-y (+ heading-y row-height))
          (footer-y (+ body-y (* row-height 13))))
-    (slothbar-menu--fill frame width height background)
+    (slothbar-menu--fill frame width height background background-alpha)
     (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
     (slothbar-menu--render-label
      frame width height
@@ -540,6 +541,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                          (slothbar-color-from-name "#000000")))
          (foreground (or (slothbar--foreground-color)
                          (slothbar-color-from-name "#ffffff")))
+         (background-alpha (slothbar-popup--background-alpha))
          (padding slothbar-menu-padding)
          (gutter (slothbar-date--calendar-gutter))
          (available (- width (* 2 gutter)))
@@ -565,7 +567,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
          (current-cell (slothbar-calendar-view-current-cell view))
          (current-color (slothbar-menu--mix-color foreground background 0.18))
          (seen 0))
-    (slothbar-menu--fill frame width height background)
+    (slothbar-menu--fill frame width height background background-alpha)
     (slothbar-menu--render-label frame width height padding 0 "◀" foreground)
     (slothbar-menu--render-label
      frame width height
@@ -589,7 +591,7 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                     frame width
                     (+ grid-x (* col (+ cell gap)))
                     (+ weekday-y (* row-height (1+ row-index)))
-                    cell row-height tint-color)))))
+                    cell row-height tint-color background-alpha)))))
     (cl-loop for month-row in cell-months
              for row-index from 0 do
              (dotimes (col (1- columns))
@@ -626,7 +628,8 @@ CELL is the day-cell width and ROW-HEIGHT is the row height."
                                   (= row-index (car current-cell))
                                   (= col (cdr current-cell))))
                      (slothbar-menu--fill-row
-                      frame width cell-x cell-y cell row-height current-color))
+                      frame width cell-x cell-y cell row-height
+                      current-color background-alpha))
                    (let ((label (if (numberp day)
                                     (number-to-string day)
                                   day)))

@@ -372,25 +372,26 @@ For a submenu, PARENT, BACK-LABEL, and DBUSMENU are supplied."
   (let ((enabled (and item (slothbar-dbusmenu-item-enabled item))))
     (not (or (null enabled) (eq enabled 0)))))
 
-(defun slothbar-menu--rgba (color)
-  "Return COLOR as an RGBA byte list."
+(defun slothbar-menu--rgba (color &optional alpha)
+  "Return COLOR as an RGBA byte list, optionally overridden by ALPHA."
   (list (ash (slothbar-color-rgb-red color) -8)
         (ash (slothbar-color-rgb-green color) -8)
         (ash (slothbar-color-rgb-blue color) -8)
-        (ash (slothbar-color-rgb-alpha color) -8)))
+        (or alpha (ash (slothbar-color-rgb-alpha color) -8))))
 
-(defun slothbar-menu--fill (frame width height color)
-  "Fill a WIDTH x HEIGHT RGBA FRAME with COLOR."
-  (let ((rgba (slothbar-menu--rgba color)))
+(defun slothbar-menu--fill (frame width height color &optional alpha)
+  "Fill a WIDTH x HEIGHT RGBA FRAME with COLOR and optional ALPHA."
+  (let ((rgba (slothbar-menu--rgba color alpha)))
     (dotimes (y height)
       (dotimes (x width)
         (let ((offset (* (+ x (* y width)) 4)))
           (dotimes (n 4)
             (aset frame (+ offset n) (nth n rgba))))))))
 
-(defun slothbar-menu--fill-row (frame width x y row-width height color)
-  "Fill a WIDTH x HEIGHT row region in FRAME with COLOR at X, Y."
-  (let ((rgba (slothbar-menu--rgba color)))
+(defun slothbar-menu--fill-row
+    (frame width x y row-width height color &optional alpha)
+  "Fill a WIDTH x HEIGHT row region in FRAME with COLOR and ALPHA."
+  (let ((rgba (slothbar-menu--rgba color alpha)))
     (dotimes (dy height)
       (dotimes (dx row-width)
         (let ((px (+ x dx)) (py (+ y dy)))
@@ -480,8 +481,9 @@ the text dimensions.  ROW-X and ROW-Y are the text origin."
          (background (or (slothbar--background-color)
                          (slothbar-color-from-name "#000000")))
          (foreground (or (slothbar--foreground-color)
-                         (slothbar-color-from-name "#ffffff"))))
-    (slothbar-menu--fill frame width height background)
+                         (slothbar-color-from-name "#ffffff")))
+         (background-alpha (slothbar-popup--background-alpha)))
+    (slothbar-menu--fill frame width height background background-alpha)
     (let ((index 0))
       (dolist (row (slothbar-menu-rows menu))
         (let ((row-y (slothbar-menu-row-y row))

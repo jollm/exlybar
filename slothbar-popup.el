@@ -54,6 +54,13 @@ This affects only background fills.  Text and icons remain at
                  (number :tag "Background opacity"))
   :group 'slothbar)
 
+(defun slothbar-popup--background-alpha ()
+  "Return the popup background opacity as an 8-bit alpha value."
+  (round (* 255
+            (max 0.0 (min 1.0
+                             (float (or slothbar-popup-background-opacity
+                                        1.0)))))))
+
 (defun slothbar-popup--watch-opacity (_symbol newval operation where)
   "Update active popups when `slothbar-popup-opacity' changes.
 NEWVAL is the new opacity; OPERATION and WHERE filter for direct sets."
