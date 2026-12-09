@@ -84,6 +84,21 @@
   (module-surfaces (make-hash-table :test 'eq) :type 'hash-table))
 
 (cl-defstruct
+    (slothbar-backend-xcb-popup
+     (:constructor slothbar-backend-xcb-popup--make)
+     (:copier nil))
+  "An override-redirect X popup anchored to a slothbar bar."
+  backend
+  bar
+  window
+  gc
+  pixmap
+  width
+  height
+  (configured nil)
+  (done nil))
+
+(cl-defstruct
     (slothbar-backend-xcb--module-surface
      (:constructor slothbar-backend-xcb--module-surface-create)
      (:copier nil))
@@ -126,7 +141,7 @@
 (cl-defmethod slothbar-backend-supports-p
   ((_backend slothbar-backend-xcb) feature)
   "Return t if the xcb backend supports X-specific FEATUREs."
-  (memq feature '(system-tray ewmh randr pointer-input focused-window)))
+  (memq feature '(system-tray ewmh randr pointer-input focused-window popup)))
 
 (cl-defmethod slothbar-backend-ext-workspace-manager
   ((_backend slothbar-backend-xcb))
@@ -624,6 +639,135 @@ This is done in the xcb BACKEND."
          pixmap gs
          (slothbar-draw-op-glyph-positions op)
          (slothbar-draw-op-color op))))))
+
+;;; Popups
+
+(defun slothbar-backend-xcb--popup-position (bar x y _width height)
+  "Return root coordinates for a popup of WIDTH x HEIGHT on BAR at X,Y."
+  (let* ((bar-x (or (slothbar-x-offset bar) slothbar-offset-x 0))
+         (bar-y (or (slothbar-y-offset bar) slothbar-offset-y 0))
+         (bottom (or (slothbar-bottom bar) slothbar-is-bottom))
+         (popup-x (+ bar-x (or x 0)))
+         (popup-y (if bottom
+                      (- (+ bar-y (or y 0)) height)
+                    (+ bar-y (or y 0)))))
+    (list popup-x popup-y)))
+
+(cl-defmethod slothbar-backend-create-popup
+    ((backend slothbar-backend-xcb) bar x y width height)
+  "Create an override-redirect popup for BAR in BACKEND."
+  (when-let* ((surface (slothbar-surface bar))
+              (connection (slothbar-backend-xcb-connection backend)))
+    (when (and (> width 0) (> height 0))
+     (let* ((window (xcb:generate-id connection))
+           (gc (xcb:generate-id connection))
+           (pixmap (xcb:generate-id connection))
+           (root (slothbar-backend-xcb--root-window-id backend))
+           (depth (slot-value (xcb:+request-unchecked+reply
+                                  connection
+                                  (make-instance 'xcb:GetGeometry
+                                                 :drawable root))
+                              'depth))
+           (background (slothbar-backend-xcb--background-pixel))
+           (foreground (slothbar-backend-xcb--foreground-pixel))
+           (popup (slothbar-backend-xcb-popup--make
+                   :backend backend :bar bar :window window :gc gc
+                   :pixmap pixmap :width width :height height))
+           (position (slothbar-backend-xcb--popup-position
+                      bar x y width height))
+           (popup-x (nth 0 position))
+           (popup-y (nth 1 position)))
+      (slothbar-render-create-pixmap connection pixmap width height)
+      (xcb:+request connection
+          (make-instance 'xcb:CreateWindow
+                         :depth depth
+                         :wid window
+                         :parent root
+                         :override-redirect 1
+                         :x popup-x
+                         :y popup-y
+                         :width width
+                         :height height
+                         :border-width 0
+                         :class xcb:WindowClass:InputOutput
+                         :visual 0
+                         :value-mask (logior xcb:CW:BackPixel
+                                             xcb:CW:EventMask)
+                         :background-pixel background
+                         :event-mask (logior xcb:EventMask:Exposure
+                                             xcb:EventMask:ButtonPress
+                                             xcb:EventMask:ButtonRelease
+                                             xcb:EventMask:PointerMotion
+                                             xcb:EventMask:EnterWindow
+                                             xcb:EventMask:LeaveWindow)))
+      (xcb:+request connection
+          (make-instance 'xcb:icccm:set-WM_NAME
+                         :window window :data "slothbar-popup"))
+      (xcb:+request connection
+          (make-instance 'xcb:ewmh:set-_NET_WM_WINDOW_TYPE
+                         :window window
+                         :data `(,xcb:Atom:_NET_WM_WINDOW_TYPE_POPUP_MENU)))
+      (xcb:+request connection
+          (make-instance 'xcb:ewmh:set-_NET_WM_STATE
+                         :window window
+                         :data `(,xcb:Atom:_NET_WM_STATE_ABOVE)))
+      (let ((egc
+             (xcb:+request-checked+request-check connection
+                 (make-instance 'xcb:CreateGC
+                                :cid gc
+                                :drawable window
+                                :value-mask (logior xcb:GC:Background
+                                                    xcb:GC:Foreground)
+                                :background background
+                                :foreground foreground))))
+        (slothbar--log-debug* "popup create gc errors: %s" egc))
+      (slothbar-render-fill-rectangle connection gc pixmap width height)
+      (xcb:+request connection
+          (make-instance 'xcb:MapWindow :window window))
+      (xcb:flush connection)
+      (setf (slothbar-backend-xcb-popup-configured popup) t)
+      popup))))
+
+(cl-defmethod slothbar-backend-popup-surface
+    ((_backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup))
+  "Return POPUP's X window id."
+  (slothbar-backend-xcb-popup-window popup))
+
+(cl-defmethod slothbar-backend-popup-configured-p
+    ((_backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup))
+  "Return non-nil when POPUP has been mapped."
+  (slothbar-backend-xcb-popup-configured popup))
+
+(cl-defmethod slothbar-backend-popup-done-p
+    ((_backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup))
+  "Return non-nil when POPUP has been destroyed."
+  (slothbar-backend-xcb-popup-done popup))
+
+(cl-defmethod slothbar-backend-destroy-popup
+    ((backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup))
+  "Destroy POPUP's X window and pixel resources in BACKEND."
+  (let ((connection (slothbar-backend-xcb-connection backend)))
+    (when connection
+      (let ((window (slothbar-backend-xcb-popup-window popup)))
+        (when window
+          (xcb:+request connection
+              (make-instance 'xcb:UnmapWindow :window window))
+          (xcb:+request-checked+request-check connection
+              (make-instance 'xcb:DestroyWindow :window window))))
+      (let ((pixmap (slothbar-backend-xcb-popup-pixmap popup)))
+        (when pixmap
+          (xcb:+request connection
+              (make-instance 'xcb:FreePixmap :pixmap pixmap))))
+      (let ((gc (slothbar-backend-xcb-popup-gc popup)))
+        (when gc
+          (xcb:+request connection
+              (make-instance 'xcb:FreeGC :gc gc))))
+      (xcb:flush connection)))
+  (setf (slothbar-backend-xcb-popup-window popup) nil
+        (slothbar-backend-xcb-popup-pixmap popup) nil
+        (slothbar-backend-xcb-popup-gc popup) nil
+        (slothbar-backend-xcb-popup-configured popup) nil
+        (slothbar-backend-xcb-popup-done popup) t))
 
 ;;; Event handling
 

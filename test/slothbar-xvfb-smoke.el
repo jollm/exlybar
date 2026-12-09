@@ -35,6 +35,7 @@
 (require 'slothbar-backend-xcb)
 (require 'slothbar-ewmh)
 (require 'slothbar-module-)
+(require 'slothbar-popup)
 (require 'slothbar-workspaces)
 
 (add-to-list 'load-path
@@ -106,6 +107,18 @@ Return VALUE."
                                (slothbar-xcb-connection))
         (slothbar-smoke--check "created the bar window"
                                (slothbar-xcb-window))
+        (slothbar-smoke--check "X backend advertises popups"
+                               (slothbar-backend-supports-p backend 'popup))
+        (let ((popup (slothbar-popup-create bar 20 20 120 80)))
+          (slothbar-smoke--check "X popup created" popup)
+          (slothbar-smoke--check "X popup configured"
+                                 (slothbar-popup-configured-p popup))
+          (slothbar-smoke--check "X popup has a window"
+                                 (slothbar-backend-popup-surface
+                                  backend (slothbar-popup-state popup)))
+          (slothbar-popup-destroy popup)
+          (slothbar-smoke--check "X popup destroyed"
+                                 (slothbar-popup-done-p popup)))
         (slothbar-smoke--check "X backend advertises ewmh"
                                (slothbar-backend-supports-p backend 'ewmh))
         (slothbar-smoke--check "X backend advertises randr"

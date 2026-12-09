@@ -32,7 +32,8 @@
   state
   motion-function
   button-function
-  done-function)
+  done-function
+  (destroyed nil))
 
 (defvar slothbar-popup--active nil
   "Popups currently eligible for pointer input.")
@@ -96,11 +97,12 @@ Return a `slothbar-popup', or nil when the backend has no popup support."
         (slothbar-popup-state popup))))
 
 (defun slothbar-popup-done-p (popup)
-  "Return non-nil when POPUP has been dismissed."
+  "Return non-nil when POPUP has been dismissed or destroyed."
   (and popup
-       (slothbar-backend-popup-done-p
-        (slothbar-popup-backend popup)
-        (slothbar-popup-state popup))))
+       (or (slothbar-popup-destroyed popup)
+           (slothbar-backend-popup-done-p
+            (slothbar-popup-backend popup)
+            (slothbar-popup-state popup)))))
 
 (defun slothbar-popup-present (popup frame)
   "Present FRAME in POPUP."
@@ -129,10 +131,12 @@ Return a `slothbar-popup', or nil when the backend has no popup support."
   "Destroy POPUP."
   (when popup
     (setq slothbar-popup--active (delq popup slothbar-popup--active))
-    (slothbar-backend-destroy-popup
-     (slothbar-popup-backend popup)
-     (slothbar-popup-state popup))
-    (setf (slothbar-popup-state popup) nil))
+    (when (slothbar-popup-state popup)
+      (slothbar-backend-destroy-popup
+       (slothbar-popup-backend popup)
+       (slothbar-popup-state popup)))
+    (setf (slothbar-popup-state popup) nil
+          (slothbar-popup-destroyed popup) t))
   nil)
 
 (provide 'slothbar-popup)
