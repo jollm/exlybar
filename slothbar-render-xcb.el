@@ -55,6 +55,10 @@
 (require 'slothbar-color)
 (require 'slothbar-log)
 
+(defconst slothbar-render--glyph-padding 1
+  "Padding stored around XRender glyphs.
+The same value must be used as the glyph origin offset when compositing.")
+
 (defun slothbar-render-create-pixmap (c id width height &optional depth)
   "Sent a request to create an symbol `xcb:Pixmap'.
 C the xcb connection
@@ -190,9 +194,11 @@ COLOR color of text, a `slothbar-color-rgb'"
          :polyedge xcb:render:PolyEdge:Smooth))
     (dolist (pos glyph-positions)
       (pcase-let* (((cl-struct fontsloth-layout-glyph-position
-                               (parent char-code) x) pos)
-                   (x (truncate x)))
-        ;; TODO: allow request check if debugging is enabled
+                               key (parent char-code) x) pos)
+                   (x (truncate x))
+                   (glyph-id (slothbar-render--glyph-id char-code key)))
+        ;; XRender subtracts the GLYPHINFO x/y source position from the
+        ;; requested origin, so the origin stays at the glyph padding.
         (xcb:+request c
             (make-instance 'xcb:render:CompositeGlyphs32
                            :op xcb:render:PictOp:Over
@@ -204,7 +210,7 @@ COLOR color of text, a `slothbar-color-rgb'"
                            :src-y 0
                            :glyphcmds
                            (slothbar-render--stream-glyph-cmds
-                            char-code x 0)))
+                            glyph-id x slothbar-render--glyph-padding)))
         ;; (message "trying to compositeglyph32 %s"
         ;;          )
         ))
@@ -242,6 +248,11 @@ H the pixmap height"
               (aref pm (+ x (* y w))))))
     `(,sm ,stride ,h)))
 
+(defun slothbar-render--glyph-id (char-code raster-config)
+  "Return a stable X glyph id for CHAR-CODE and RASTER-CONFIG."
+  (let ((id (logand #xffffffff (sxhash (list char-code raster-config)))))
+    (if (zerop id) 1 id)))
+
 (defun slothbar-render-load-glyph (c gs font glyph-position)
   "Load into the glyphset GS with font FONT and glyph-position GLYPH-POSITION.
 C the connection
@@ -259,26 +270,26 @@ GLYPH-POSITION the `fontsloth-layout-glyph-position'"
                ((cl-struct fontsloth-metrics+pixmap metrics pixmap)
                 (fontsloth-font-rasterize font glyph-id px))
                ((cl-struct fontsloth-metrics width height) metrics)
+               (glyph-id (slothbar-render--glyph-id char-code key))
                (pm+wh (slothbar-render--stride-pixmap pixmap width height))
                (pixmap (car pm+wh))
                (width (cadr pm+wh))
-               (height (caddr pm+wh))
-               (padding 1))
+               (height (caddr pm+wh)))
     (xcb:+request-checked+request-check c
         (make-instance 'xcb:render:AddGlyphs
                        :glyphset gs
                        :glyphs-len 1
-                       :glyphids `(,char-code)
+                       :glyphids `(,glyph-id)
                        :glyphs `(,(make-instance
                                    'xcb:render:GLYPHINFO
                                    :width width :height height
                                    :x 0
-                                   :y (+ height y padding)
+                                   :y (+ height y slothbar-render--glyph-padding)
                                    :x-off 0 :y-off 0))
                        :data pixmap))
     ;; (message "trying to add a glyph %s "
     ;;          )
-    char-code))
+    glyph-id))
 
 (provide 'slothbar-render-xcb)
 ;;; slothbar-render-xcb.el ends here
