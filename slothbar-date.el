@@ -124,7 +124,7 @@ The default is gregorian.  To register a custom calendar, use
           (symbol :tag "Custom calendar"))
   :group 'slothbar-date)
 
-(defsubst slothbar-date--construct-format (y-m-d h-m-s)
+(defsubst slothbar-date-construct-format (y-m-d h-m-s)
   "Construct a slothbar-date format string from Y-M-D and H-M-S.
 Y-M-D is the year, month, day portion (not necessarily including all of
 those parts) and is modified by the seasonal zone color.  H-M-S is the
@@ -135,15 +135,15 @@ parts).  Nil for either value means not to include it."
           "%ζ^;" (or y-m-d "") "^] " (or h-m-s "")))
 
 (defconst slothbar-date--default-format
-  (slothbar-date--construct-format "%a, %h %e." "%l:%M %#p %Z")
+  (slothbar-date-construct-format "%a, %h %e." "%l:%M %#p %Z")
   "Default date module display format.")
 
 (defcustom slothbar-date-formats
   `((default . ,slothbar-date--default-format)
-    (short . ,(slothbar-date--construct-format "%a %e %b." "%H:%M"))
-    (long . ,(slothbar-date--construct-format "%A, %e %B %·" "· %H:%M"))
-    (iso . (,(slothbar-date--construct-format "%F" "%H:%M") iso))
-    (time . ,(slothbar-date--construct-format nil "%H:%M")))
+    (short . ,(slothbar-date-construct-format "%a %e %b." "%H:%M"))
+    (long . ,(slothbar-date-construct-format "%A, %e %B %·" "· %H:%M"))
+    (iso . (,(slothbar-date-construct-format "%F" "%H:%M") iso))
+    (time . ,(slothbar-date-construct-format nil "%H:%M")))
   "Ordered format presets cycled by date-module scroll actions.
 Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
   :type '(alist :key-type symbol :value-type (choice string (list string symbol)))
