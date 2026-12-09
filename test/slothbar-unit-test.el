@@ -2940,7 +2940,9 @@
   "Popup opacity defaults to fully opaque and is in the documented range."
   (should (boundp 'slothbar-popup-opacity))
   (should (<= 0 slothbar-popup-opacity))
-  (should (<= slothbar-popup-opacity 1)))
+  (should (<= slothbar-popup-opacity 1))
+  (should (boundp 'slothbar-popup-background-opacity))
+  (should (null slothbar-popup-background-opacity)))
 
 (ert-deftest slothbar-unit-popup-opacity-watcher ()
   "Opacity changes are forwarded to every active popup backend."

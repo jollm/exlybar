@@ -35,11 +35,23 @@
   done-function
   (destroyed nil))
 
+(defvar slothbar-popup--active nil
+  "Popups currently eligible for pointer input.")
+
 (defcustom slothbar-popup-opacity 1.0
   "Opacity for slothbar popups.
 The value ranges from 0.0 (fully transparent) to 1.0 (fully opaque).
 Backends may clamp or approximate it depending on display capabilities."
   :type '(number :tag "Opacity")
+  :group 'slothbar)
+
+(defcustom slothbar-popup-background-opacity nil
+  "Opacity for popup backgrounds, or nil to use the popup opacity.
+When non-nil, values range from 0.0 (transparent) to 1.0 (opaque).
+This affects only background fills.  Text and icons remain at
+`slothbar-popup-opacity'."
+  :type '(choice (const :tag "Use popup opacity" nil)
+                 (number :tag "Background opacity"))
   :group 'slothbar)
 
 (defun slothbar-popup--watch-opacity (_symbol newval operation where)
@@ -56,9 +68,6 @@ NEWVAL is the new opacity; OPERATION and WHERE filter for direct sets."
 
 (add-variable-watcher 'slothbar-popup-opacity
                       #'slothbar-popup--watch-opacity)
-
-(defvar slothbar-popup--active nil
-  "Popups currently eligible for pointer input.")
 
 (defun slothbar-popup--at-surface (backend surface)
   "Return the active popup on BACKEND at SURFACE."
