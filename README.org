@@ -51,11 +51,15 @@ color will match the current Emacs background color.
 
 The Wayland backend is an independent Wayland client, so Emacs may itself be
 running under XWayland or a pgtk/Wayland frame.  It requires [[../elwl][elwl]] and the
-=fd-fairy= dynamic module on =load-path=.  X-only modules such as the system
-tray are skipped automatically.  On Wayland the workspaces module uses the
+=fd-fairy= dynamic module on =load-path=.  Backend-specific modules are
+skipped when unsupported. The tray uses XEmbed on X11 and StatusNotifier when
+D-Bus is available on Wayland.  On Wayland the workspaces module uses the
 compositor's ext-workspace protocol when it is advertised, and is skipped
 otherwise, =slothbar-randr-mode= and =slothbar-ewmh-mode= report that they are
 unsupported and disable themselves.
+
+Calendar popups are available on both display backends: X11 uses an
+override-redirect popup window and Wayland uses an xdg-popup.
 
 ** Displaying modules
 
@@ -406,6 +410,8 @@ installation.
 
 + Configurable horizontal module layout support left, center, right align
 
++ Calendar popups for registered calendars on X11 and Wayland
+
 + [[https://stumpwm.github.io/][Stumpwm]] like format/color code syntax for arranging module text, icon, and
   widget display
 
@@ -450,7 +456,7 @@ Slothbar consists of the following primary components:
 + Display backends
   Entry points:
   + [[./slothbar-backend.el][./slothbar-backend.el]]: backend protocol and selection
-  + [[./slothbar-backend-xcb.el][./slothbar-backend-xcb.el]]: X11 dock window, struts, and events
+  + [[./slothbar-backend-xcb.el][./slothbar-backend-xcb.el]]: X11 dock window, struts, popups, and events
   + [[./slothbar-backend-wayland.el][./slothbar-backend-wayland.el]]: wlr-layer-shell, shm buffers, and rasterizer
 
 + Logical layout helpers
