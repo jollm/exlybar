@@ -400,6 +400,27 @@ For a submenu, PARENT, BACK-LABEL, and DBUSMENU are supplied."
               (dotimes (n 4)
                 (aset frame (+ offset n) (nth n rgba))))))))))
 
+(defun slothbar-menu--blend-pixel
+    (frame offset source-red source-green source-blue alpha)
+  "Source-over one pixel into FRAME at OFFSET.
+SOURCE-RED, SOURCE-GREEN, and SOURCE-BLUE are straight RGB channels.
+ALPHA is source coverage from 0..255; FRAME stores straight RGBA."
+  (when (> alpha 0)
+    (let* ((destination-alpha (aref frame (+ offset 3)))
+           (inverse (- 255 alpha))
+           (denominator (+ (* alpha 255)
+                           (* destination-alpha inverse))))
+      (when (> denominator 0)
+        (dotimes (n 3)
+          (let ((source (nth n
+                             (list source-red source-green source-blue)))
+                (destination (aref frame (+ offset n))))
+            (aset frame (+ offset n)
+                  (/ (+ (* source alpha 255)
+                        (* destination destination-alpha inverse))
+                     denominator))))
+        (aset frame (+ offset 3) (/ denominator 255))))))
+
 (defun slothbar-menu--blend-pixmap
     (frame width height left top glyph-width glyph-height pixmap color)
   "Blend an A8 WIDTH x HEIGHT PIXMAP into FRAME at LEFT, TOP using COLOR.
@@ -413,13 +434,9 @@ GLYPH-HEIGHT and GLYPH-WIDTH determine the number of rows and columns."
               (when (and (>= x 0) (< x width))
                 (let* ((alpha (aref pixmap (+ col (* row glyph-width))))
                        (offset (* (+ x (* y width)) 4)))
-                  (when (> alpha 0)
-                    (dotimes (n 3)
-                      (aset frame (+ offset n)
-                            (/ (+ (* (nth n rgba) alpha)
-                                  (* (aref frame (+ offset n)) (- 255 alpha)))
-                               255)))
-                    (aset frame (+ offset 3) 255)))))))))))
+                  (slothbar-menu--blend-pixel
+                   frame offset (nth 0 rgba) (nth 1 rgba) (nth 2 rgba)
+                   alpha))))))))))
 
 (defun slothbar-menu--render-label
     (frame width height row-x row-y text color)
@@ -465,13 +482,10 @@ the text dimensions.  ROW-X and ROW-Y are the text origin."
                 (let* ((src (* (+ col (* row image-width)) 4))
                        (alpha (aref data (+ src 3)))
                        (offset (* (+ x (* y width)) 4)))
-                  (when (> alpha 0)
-                    (dotimes (n 3)
-                      (aset frame (+ offset n)
-                            (/ (+ (* (aref data (+ src n)) alpha)
-                                  (* (aref frame (+ offset n)) (- 255 alpha)))
-                               255)))
-                    (aset frame (+ offset 3) 255)))))))))))
+                  (slothbar-menu--blend-pixel
+                   frame offset
+                   (aref data src) (aref data (1+ src)) (aref data (+ src 2))
+                   alpha))))))))))
 
 (defun slothbar-menu-render-frame (menu)
   "Render MENU to a logical RGBA frame string."

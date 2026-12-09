@@ -2944,6 +2944,17 @@
   (should (boundp 'slothbar-popup-background-opacity))
   (should (null slothbar-popup-background-opacity)))
 
+(ert-deftest slothbar-unit-menu-source-over-alpha ()
+  "Text and image blends preserve translucent destination alpha."
+  (let ((frame (make-string 4 0)))
+    (aset frame 3 128)
+    (slothbar-menu--blend-image frame 1 1 0 0 (list 1 1 [255 255 255 128]))
+    (should (equal (vconcat frame) [170 170 170 191])))
+  (let ((frame (make-string 4 0)))
+    (aset frame 3 255)
+    (slothbar-menu--blend-image frame 1 1 0 0 (list 1 1 [255 255 255 128]))
+    (should (equal (vconcat frame) [128 128 128 255]))))
+
 (ert-deftest slothbar-unit-popup-background-alpha ()
   "Background opacity resolves to an 8-bit alpha value."
   (let ((slothbar-popup-background-opacity nil))
