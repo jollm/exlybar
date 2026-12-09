@@ -650,16 +650,29 @@ This is done in the xcb BACKEND."
 
 ;;; Popups
 
-(defun slothbar-backend-xcb--popup-position (bar x y _width height)
-  "Return root coordinates for a popup of WIDTH x HEIGHT on BAR at X,Y."
+(defun slothbar-backend-xcb--popup-position (bar x y width height)
+  "Return clamped root coordinates for a popup of WIDTH x HEIGHT on BAR at X,Y."
   (let* ((bar-x (or (slothbar-x-offset bar) slothbar-offset-x 0))
          (bar-y (or (slothbar-y-offset bar) slothbar-offset-y 0))
          (bottom (or (slothbar-bottom bar) slothbar-is-bottom))
+         (geometry (ignore-errors
+                     (slothbar--find-display-geometry (slothbar-output bar))))
+         (mon-x (or (alist-get 'x-offset geometry) 0))
+         (mon-y (or (alist-get 'y-offset geometry) 0))
+         (mon-width (or (alist-get 'width geometry) 0))
+         (mon-height (or (alist-get 'height geometry) 0))
          (popup-x (+ bar-x (or x 0)))
          (popup-y (if bottom
                       (- (+ bar-y (or y 0)) height)
-                    (+ bar-y (or y 0)))))
-    (list popup-x popup-y)))
+                    (+ bar-y (or y 0))))
+         (max-x (if (> mon-width 0)
+                    (max mon-x (- (+ mon-x mon-width) width))
+                  popup-x))
+         (max-y (if (> mon-height 0)
+                    (max mon-y (- (+ mon-y mon-height) height))
+                  popup-y)))
+    (list (max mon-x (min popup-x max-x))
+          (max mon-y (min popup-y max-y)))))
 
 (cl-defmethod slothbar-backend-create-popup
     ((backend slothbar-backend-xcb) bar x y width height)
@@ -733,6 +746,11 @@ This is done in the xcb BACKEND."
       (slothbar-render-fill-rectangle connection gc pixmap width height)
       (xcb:+request connection
           (make-instance 'xcb:MapWindow :window window))
+      (xcb:+request connection
+          (make-instance 'xcb:ConfigureWindow
+                         :window window
+                         :value-mask xcb:ConfigWindow:StackMode
+                         :stack-mode xcb:StackMode:Above))
       (slothbar-backend-xcb--grab-popup-pointer connection window)
       (xcb:flush connection)
       (setf (slothbar-backend-xcb-popup-configured popup) t)

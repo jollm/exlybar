@@ -109,13 +109,22 @@ Return VALUE."
                                (slothbar-xcb-window))
         (slothbar-smoke--check "X backend advertises popups"
                                (slothbar-backend-supports-p backend 'popup))
-        (let ((popup (slothbar-popup-create bar 20 20 120 80)))
+        (let ((popup (slothbar-popup-create bar 1200 20 120 80)))
           (slothbar-smoke--check "X popup created" popup)
           (slothbar-smoke--check "X popup configured"
                                  (slothbar-popup-configured-p popup))
           (slothbar-smoke--check "X popup has a window"
                                  (slothbar-backend-popup-surface
                                   backend (slothbar-popup-state popup)))
+          (let* ((window (slothbar-backend-popup-surface
+                          backend (slothbar-popup-state popup)))
+                 (reply (xcb:+request-unchecked+reply
+                            (slothbar-xcb-connection)
+                          (make-instance 'xcb:GetGeometry
+                                         :drawable window))))
+            (slothbar-smoke--check "X popup is clamped to the screen"
+                                   (<= (+ (slot-value reply 'x) 120)
+                                       slothbar-width)))
           (let ((frame (make-string (* 120 80 4) 0)))
             (dotimes (i (* 120 80))
               (aset frame (* i 4) 255)
