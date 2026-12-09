@@ -168,6 +168,7 @@
 (require 'slothbar-font)
 (require 'slothbar-log)
 (require 'slothbar-module)
+(require 'slothbar-popup)
 
 (cl-defstruct
     (slothbar-backend-wayland
@@ -929,14 +930,24 @@ Return non-nil if a buffer was presented."
   "Return non-nil when POPUP has been dismissed."
   (slothbar-backend-wayland-popup-done popup))
 
-(defun slothbar-backend-wayland--rgba->bgra (data)
-  "Convert straight RGBA DATA to the BGRA byte order used by shm buffers."
-  (let ((out (make-string (length data) 0)))
+(defun slothbar-backend-wayland--popup-opacity ()
+  "Return the configured popup opacity, clamped to 0.0..1.0."
+  (max 0.0 (min 1.0 (float (or slothbar-popup-opacity 1.0)))))
+
+(defun slothbar-backend-wayland--rgba->bgra (data &optional opacity)
+  "Convert straight RGBA DATA to premultiplied BGRA for shm buffers.
+OPACITY defaults to 1.0 and may be any finite number."
+  (let ((out (make-string (length data) 0))
+        (opacity (max 0.0 (min 1.0 (float (or opacity 1.0))))))
     (cl-loop for i from 0 below (length data) by 4
-             do (aset out i (aref data (+ i 2)))
-                (aset out (1+ i) (aref data (1+ i)))
-                (aset out (+ i 2) (aref data i))
-                (aset out (+ i 3) (aref data (+ i 3))))
+             do (let* ((alpha (round (* (aref data (+ i 3)) opacity)))
+                       (red (aref data i))
+                       (green (aref data (1+ i)))
+                       (blue (aref data (+ i 2))))
+                  (aset out i (/ (* blue alpha) 255))
+                  (aset out (1+ i) (/ (* green alpha) 255))
+                  (aset out (+ i 2) (/ (* red alpha) 255))
+                  (aset out (+ i 3) alpha)))
     out))
 
 (cl-defmethod slothbar-backend-present-popup
@@ -954,7 +965,10 @@ Return non-nil if a buffer was presented."
           (cl-find-if #'elwl-shm-buffer-free-p
                       (slothbar-backend-wayland-popup-buffers popup))))
     (when buffer
-      (elwl-shm-buffer-write buffer (slothbar-backend-wayland--rgba->bgra scaled))
+      (elwl-shm-buffer-write
+       buffer
+       (slothbar-backend-wayland--rgba->bgra
+        scaled (slothbar-backend-wayland--popup-opacity)))
       (elwl-surface-present
        (slothbar-backend-wayland-popup-surface popup)
        buffer

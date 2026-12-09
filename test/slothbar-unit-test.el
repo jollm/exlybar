@@ -2942,6 +2942,19 @@
   (should (<= 0 slothbar-popup-opacity))
   (should (<= slothbar-popup-opacity 1)))
 
+(ert-deftest slothbar-unit-wayland-popup-opacity ()
+  "Wayland popup conversion applies opacity and premultiplies ARGB."
+  (skip-unless (require 'slothbar-backend-wayland nil t))
+  (let ((data (make-string 8 0)))
+    (aset data 0 255)
+    (aset data 3 255)
+    (aset data 5 255)
+    (aset data 7 128)
+    (should (equal (vconcat (slothbar-backend-wayland--rgba->bgra data 1.0))
+                   [0 0 255 255 0 128 0 128]))
+    (should (equal (vconcat (slothbar-backend-wayland--rgba->bgra data 0.5))
+                   [0 0 128 128 0 64 0 64]))))
+
 (ert-deftest slothbar-unit-date-current-day ()
   "The date view records the current day only for the current month."
   (let ((module (slothbar-date-create))
