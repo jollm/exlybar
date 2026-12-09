@@ -62,6 +62,7 @@
 (require 'slothbar-module)
 (require 'slothbar-draw-op)
 (require 'slothbar-render-xcb)
+(require 'slothbar-popup)
 
 (declare-function slothbar-popup--at-surface "slothbar-popup" (backend surface))
 (declare-function slothbar-popup-dispatch-motion "slothbar-popup" (backend surface x y))
@@ -69,6 +70,9 @@
 (declare-function slothbar-popup-state "slothbar-popup" (popup))
 (declare-function slothbar-popup-done-function "slothbar-popup" (popup))
 (declare-function slothbar-popup-destroy "slothbar-popup" (popup))
+
+(defvar xcb:Atom:_NET_WM_WINDOW_OPACITY nil
+  "The EWMH window opacity atom, interned when needed.")
 
 (cl-defstruct
     (slothbar-backend-xcb
@@ -733,6 +737,14 @@ This is done in the xcb BACKEND."
           (make-instance 'xcb:ewmh:set-_NET_WM_STATE
                          :window window
                          :data `(,xcb:Atom:_NET_WM_STATE_ABOVE)))
+      (xcb:icccm:intern-atoms connection '(_NET_WM_WINDOW_OPACITY))
+      (xcb:+request connection
+          (make-instance 'xcb:icccm:-ChangeProperty
+                         :window window
+                         :property xcb:Atom:_NET_WM_WINDOW_OPACITY
+                         :type xcb:Atom:CARDINAL
+                         :format 32
+                         :data (list (slothbar-backend-xcb--popup-opacity-value))))
       (let ((egc
              (xcb:+request-checked+request-check connection
                  (make-instance 'xcb:CreateGC
@@ -755,6 +767,11 @@ This is done in the xcb BACKEND."
       (xcb:flush connection)
       (setf (slothbar-backend-xcb-popup-configured popup) t)
       popup))))
+
+(defun slothbar-backend-xcb--popup-opacity-value ()
+  "Return `slothbar-popup-opacity' as an X CARDINAL value."
+  (round (* #xffffffff
+            (max 0.0 (min 1.0 (float (or slothbar-popup-opacity 1.0)))))))
 
 (defun slothbar-backend-xcb--rgba->zpixmap (data)
   "Convert straight RGBA DATA to ZPixmap bytes for the X server."
