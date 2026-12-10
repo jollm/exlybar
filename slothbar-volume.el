@@ -61,6 +61,11 @@
   :type 'integer
   :group 'slothbar-volume)
 
+(defcustom slothbar-volume-scroll-step 5
+  "Percentage step used when scrolling the volume module."
+  :type 'integer
+  :group 'slothbar-volume)
+
 (defcustom slothbar-volume-muted-p-function nil
   "Function called with a channel name to query mute state.
 When nil, amixer is detected automatically and other backends use the
@@ -102,8 +107,11 @@ See `slothbar-color-zone'"
 
 (defun slothbar-volume--format-fn-spec (status)
   "Build the `format-spec' spec used by the format-fn given STATUS."
-  `((?p . ,(slothbar-volume-current-progress
-            (or (plist-get status :percent) 0)))))
+  `((?p . ,(concat
+            "^Mv"
+            (slothbar-volume-current-progress
+             (or (plist-get status :percent) 0))
+            "^M;"))))
 
 (defun slothbar-volume-format-format (m)
   "This is the default format-fn that is applied to module M's format."
@@ -167,10 +175,70 @@ M's last successful percentage and mute state."
       (when (> width 0)
         (cons left (+ left width))))))
 
+(defun slothbar-volume--progress-region (m)
+  "Return the clickable progress-bar interior of M as (LEFT . RIGHT)."
+  (let* ((regions (slothbar-module--extent-regions
+                   (slothbar-module-text-layout m)))
+         (region (cl-find ?v regions :key #'car)))
+    (when region
+      (let* ((start (nth 1 region))
+             (end (nth 2 region))
+             (steps (+ 2 (max 1
+                              (/ 100 slothbar-volume-progress-increment))))
+             (cell (max 1 (/ (- end start) steps)))
+             (left (+ start cell))
+             (right (- end cell)))
+        (when (> right left)
+          (cons left right))))))
+
+(defun slothbar-volume--percent-at-x (m x)
+  "Return the percentage represented by X in M's progress bar, or nil."
+  (when-let* ((region (slothbar-volume--progress-region m)))
+    (let ((left (car region))
+          (right (cdr region)))
+      (when (and (>= x left) (< x right))
+        (round (* 100 (/ (- x left) (float (- right left)))))))))
+
+(defun slothbar-volume--set-volume (m percent)
+  "Set M's volume to PERCENT and refresh volume modules."
+  (condition-case err
+      (progn
+        (let* ((channel (or (slothbar-volume-channel m)
+                            (volume-default-channel)))
+               (volume-amixer-current-channel channel))
+          (volume-set (max 0 (min 100 percent))))
+        (slothbar-module-update-status m)
+        (slothbar-module--refresh-all-by-name "volume")
+        t)
+    (error
+     (slothbar--log-debug* "volume set failed: %S" err)
+     nil)))
+
+(defun slothbar-volume--nudge (m delta)
+  "Adjust M's volume by DELTA percentage points."
+  (let* ((channel (or (slothbar-volume-channel m)
+                      (volume-default-channel)))
+         (volume-amixer-current-channel channel)
+         (amixer (slothbar-volume--amixer-backend-p)))
+    (condition-case err
+        (progn
+          (when (slothbar-volume--muted-p m channel)
+            (if amixer
+                (volume-amixer-call "set" channel "unmute")
+              (setf (slothbar-volume-muted m) nil)))
+          (volume-nudge delta)
+          (slothbar-module-update-status m)
+          (slothbar-module--refresh-all-by-name "volume")
+          t)
+      (error
+       (slothbar--log-debug* "volume nudge failed: %S" err)
+       nil))))
+
 (defun slothbar-volume--toggle-mute (m)
   "Toggle mute for M's current volume channel."
   (let* ((channel (or (slothbar-volume-channel m)
                       (volume-default-channel)))
+         (volume-amixer-current-channel channel)
          (amixer (slothbar-volume--amixer-backend-p)))
     (condition-case err
         (progn
@@ -219,11 +287,26 @@ M's last successful percentage and mute state."
   (slothbar-module-update-status m))
 
 (cl-defmethod slothbar-module-click ((m slothbar-volume) x _y button)
-  "Toggle mute when BUTTON is :left at X on M's leading icon."
+  "Handle a left BUTTON at X on M's icon or progress bar."
   (when (eq button :left)
-    (when-let* ((region (slothbar-volume--icon-region m)))
-      (when (and (>= x (car region)) (< x (cdr region)))
-        (slothbar-volume--toggle-mute m)))))
+    (cond
+     ((when-let* ((region (slothbar-volume--icon-region m)))
+        (and (>= x (car region)) (< x (cdr region))))
+      (slothbar-volume--toggle-mute m))
+     ((when-let* ((percent (slothbar-volume--percent-at-x m x)))
+        (when percent
+          (slothbar-volume--set-volume m percent)))))))
+
+(cl-defmethod slothbar-module-action
+  ((m slothbar-volume) action _x _y)
+  "Adjust M's volume on scroll ACTION."
+  (pcase action
+    ((or :scroll-up :scroll-down)
+     (slothbar-volume--nudge
+      m (if (eq action :scroll-up)
+            slothbar-volume-scroll-step
+          (- slothbar-volume-scroll-step))))
+    (_ (cl-call-next-method))))
 
 (cl-defmethod slothbar-module-exit :after ((_ slothbar-volume))
   "Tear down module M."
