@@ -74,6 +74,18 @@
 (defvar xcb:Atom:_NET_WM_WINDOW_OPACITY nil
   "The EWMH window opacity atom, interned when needed.")
 
+(defgroup slothbar-backend-xcb nil
+  "X11/xcb backend options."
+  :group 'slothbar)
+
+(defcustom slothbar-xcb-popup-argb t
+  "Use a 32-bit ARGB X11 popup when the server exposes a suitable visual.
+This enables true background transparency when a compositing manager is
+present.  The default is t.  Opaque fallback remains available if the server
+has no suitable visual."
+  :type 'boolean
+  :group 'slothbar-backend-xcb)
+
 (cl-defstruct
     (slothbar-backend-xcb
      (:include slothbar-backend)
@@ -107,6 +119,10 @@
   width
   height
   depth
+  argb
+  visual
+  colormap
+  frame
   (configured nil)
   (done nil))
 
@@ -678,6 +694,27 @@ This is done in the xcb BACKEND."
     (list (max mon-x (min popup-x max-x))
           (max mon-y (min popup-y max-y)))))
 
+;; Do not replace this with `xcb:renderutil:query-formats' or a raw
+;; `QueryPictFormats' request.  That synchronous Render round-trip blocks
+;; popup creation (under Xvfb).  The cached setup data is sufficient.
+(defun slothbar-backend-xcb--argb-visual (connection)
+  "Return a 32-bit TrueColor visual id on CONNECTION, or nil.
+Use the cached X setup data so popup creation never performs a blocking
+Render round-trip."
+  (when-let* ((setup (xcb:get-setup connection))
+              (screens (slot-value setup 'roots)))
+    (cl-loop for screen in screens
+             thereis
+             (cl-loop for depth in (slot-value screen 'allowed-depths)
+                      when (= 32 (slot-value depth 'depth))
+                      thereis
+                      (cl-loop for visual in (slot-value depth 'visuals)
+                               when (and (= xcb:VisualClass:TrueColor
+                                           (slot-value visual 'class))
+                                         (= 8 (slot-value visual
+                                                          'bits-per-rgb-value)))
+                               return (slot-value visual 'visual-id))))))
+
 (cl-defmethod slothbar-backend-create-popup
     ((backend slothbar-backend-xcb) bar x y width height)
   "Create an override-redirect popup for BAR in BACKEND."
@@ -688,22 +725,36 @@ This is done in the xcb BACKEND."
            (gc (xcb:generate-id connection))
            (pixmap (xcb:generate-id connection))
            (root (slothbar-backend-xcb--root-window-id backend))
-           (depth (slot-value (xcb:+request-unchecked+reply
-                                  connection
-                                  (make-instance 'xcb:GetGeometry
-                                                 :drawable root))
-                              'depth))
+           (argb-visual (when slothbar-xcb-popup-argb
+                         (slothbar-backend-xcb--argb-visual connection)))
+           (argb (and argb-visual t))
+           (depth (if argb
+                      32
+                    (slot-value (xcb:+request-unchecked+reply
+                                    connection
+                                    (make-instance 'xcb:GetGeometry
+                                                   :drawable root))
+                                'depth)))
+           (visual (or argb-visual 0))
+           (colormap (and argb (xcb:generate-id connection)))
            (background (slothbar-backend-xcb--background-pixel))
            (foreground (slothbar-backend-xcb--foreground-pixel))
            (popup (slothbar-backend-xcb-popup--make
                    :backend backend :bar bar :window window :gc gc
                    :pixmap pixmap :width width :height height
-                   :depth depth))
+                   :depth depth :argb argb :visual visual :colormap colormap))
            (position (slothbar-backend-xcb--popup-position
                       bar x y width height))
            (popup-x (nth 0 position))
            (popup-y (nth 1 position)))
-      (slothbar-render-create-pixmap connection pixmap width height)
+      (slothbar-render-create-pixmap connection pixmap width height depth)
+      (when colormap
+        (xcb:+request connection
+            (make-instance 'xcb:CreateColormap
+                           :alloc xcb:ColormapAlloc:None
+                           :mid colormap
+                           :window root
+                           :visual visual)))
       (xcb:+request connection
           (make-instance 'xcb:CreateWindow
                          :depth depth
@@ -716,10 +767,14 @@ This is done in the xcb BACKEND."
                          :height height
                          :border-width 0
                          :class xcb:WindowClass:InputOutput
-                         :visual 0
+                         :visual visual
                          :value-mask (logior xcb:CW:BackPixel
+                                             xcb:CW:BorderPixel
+                                             (if colormap xcb:CW:Colormap 0)
                                              xcb:CW:EventMask)
-                         :background-pixel background
+                         :background-pixel (if argb 0 background)
+                         :border-pixel 0
+                         :colormap (or colormap 0)
                          :event-mask (logior xcb:EventMask:Exposure
                                              xcb:EventMask:ButtonPress
                                              xcb:EventMask:ButtonRelease
@@ -737,8 +792,9 @@ This is done in the xcb BACKEND."
           (make-instance 'xcb:ewmh:set-_NET_WM_STATE
                          :window window
                          :data `(,xcb:Atom:_NET_WM_STATE_ABOVE)))
-      (slothbar-backend-xcb--set-popup-opacity
-       connection window slothbar-popup-opacity)
+      (unless argb
+        (slothbar-backend-xcb--set-popup-opacity
+         connection window slothbar-popup-opacity))
       (let ((egc
              (xcb:+request-checked+request-check connection
                  (make-instance 'xcb:CreateGC
@@ -749,7 +805,8 @@ This is done in the xcb BACKEND."
                                 :background background
                                 :foreground foreground))))
         (slothbar--log-debug* "popup create gc errors: %s" egc))
-      (slothbar-render-fill-rectangle connection gc pixmap width height)
+      (unless argb
+        (slothbar-render-fill-rectangle connection gc pixmap width height))
       (xcb:+request connection
           (make-instance 'xcb:MapWindow :window window))
       (xcb:+request connection
@@ -780,6 +837,35 @@ This is done in the xcb BACKEND."
                      :data (list (slothbar-backend-xcb--popup-opacity-value
                                   opacity)))))
 
+(defun slothbar-backend-xcb--popup-opacity ()
+  "Return the configured popup opacity, clamped to 0.0..1.0."
+  (max 0.0 (min 1.0 (float (or slothbar-popup-opacity 1.0)))))
+
+(defun slothbar-backend-xcb--rgba->argb (data &optional opacity)
+  "Convert straight RGBA DATA to premultiplied ARGB ZPixmap bytes.
+OPACITY defaults to 1.0."
+  (let ((out (make-string (length data) 0))
+        (lsb (bound-and-true-p xcb:lsb))
+        (opacity (max 0.0 (min 1.0 (float (or opacity 1.0))))))
+    (cl-loop for src from 0 below (length data) by 4
+             for dst = src do
+             (let* ((alpha (round (* (aref data (+ src 3)) opacity)))
+                    (red (aref data src))
+                    (green (aref data (1+ src)))
+                    (blue (aref data (+ src 2))))
+               (if lsb
+                   (progn
+                     (aset out dst (/ (* blue alpha) 255))
+                     (aset out (1+ dst) (/ (* green alpha) 255))
+                     (aset out (+ dst 2) (/ (* red alpha) 255))
+                     (aset out (+ dst 3) alpha))
+                 (progn
+                   (aset out dst alpha)
+                   (aset out (1+ dst) (/ (* red alpha) 255))
+                   (aset out (+ dst 2) (/ (* green alpha) 255))
+                   (aset out (+ dst 3) (/ (* blue alpha) 255))))))
+    out))
+
 (defun slothbar-backend-xcb--rgba->zpixmap (data)
   "Convert straight RGBA DATA to ZPixmap bytes for the X server."
   (let ((out (make-string (length data) 0))
@@ -808,7 +894,12 @@ This is done in the xcb BACKEND."
     (let* ((width (slothbar-backend-xcb-popup-width popup))
            (height (slothbar-backend-xcb-popup-height popup))
            (depth (slothbar-backend-xcb-popup-depth popup))
-           (data (slothbar-backend-xcb--rgba->zpixmap frame)))
+           (argb (slothbar-backend-xcb-popup-argb popup))
+           (data (if argb
+                     (slothbar-backend-xcb--rgba->argb
+                      frame (slothbar-backend-xcb--popup-opacity))
+                   (slothbar-backend-xcb--rgba->zpixmap frame))))
+      (setf (slothbar-backend-xcb-popup-frame popup) frame)
       (xcb:+request connection
           (make-instance 'xcb:PutImage
                          :format xcb:ImageFormat:ZPixmap
@@ -852,10 +943,14 @@ This is done in the xcb BACKEND."
     ((backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup)
      opacity)
   "Update POPUP's X window opacity on BACKEND."
-  (when-let* ((connection (slothbar-backend-xcb-connection backend))
-              (window (slothbar-backend-xcb-popup-window popup)))
-    (slothbar-backend-xcb--set-popup-opacity connection window opacity)
-    (xcb:flush connection)))
+  (if (slothbar-backend-xcb-popup-argb popup)
+      (when-let* ((frame (slothbar-backend-xcb-popup-frame popup)))
+        (let ((slothbar-popup-opacity opacity))
+          (slothbar-backend-present-popup backend popup frame)))
+    (when-let* ((connection (slothbar-backend-xcb-connection backend))
+                (window (slothbar-backend-xcb-popup-window popup)))
+      (slothbar-backend-xcb--set-popup-opacity connection window opacity)
+      (xcb:flush connection))))
 
 (cl-defmethod slothbar-backend-destroy-popup
     ((backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup))
@@ -878,10 +973,16 @@ This is done in the xcb BACKEND."
         (when gc
           (xcb:+request connection
               (make-instance 'xcb:FreeGC :gc gc))))
+      (let ((colormap (slothbar-backend-xcb-popup-colormap popup)))
+        (when colormap
+          (xcb:+request connection
+              (make-instance 'xcb:FreeColormap :cmap colormap))))
       (xcb:flush connection)))
   (setf (slothbar-backend-xcb-popup-window popup) nil
         (slothbar-backend-xcb-popup-pixmap popup) nil
         (slothbar-backend-xcb-popup-gc popup) nil
+        (slothbar-backend-xcb-popup-colormap popup) nil
+        (slothbar-backend-xcb-popup-frame popup) nil
         (slothbar-backend-xcb-popup-configured popup) nil
         (slothbar-backend-xcb-popup-done popup) t))
 

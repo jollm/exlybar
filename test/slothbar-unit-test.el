@@ -2942,7 +2942,9 @@
   (should (<= 0 slothbar-popup-opacity))
   (should (<= slothbar-popup-opacity 1))
   (should (boundp 'slothbar-popup-background-opacity))
-  (should (null slothbar-popup-background-opacity)))
+  (should (null slothbar-popup-background-opacity))
+  (should (boundp 'slothbar-xcb-popup-argb))
+  (should slothbar-xcb-popup-argb))
 
 (ert-deftest slothbar-unit-menu-source-over-alpha ()
   "Text and image blends preserve translucent destination alpha."
