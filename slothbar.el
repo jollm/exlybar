@@ -713,7 +713,6 @@ X and Y are bar-local logical coordinates."
       (setf (slothbar-module-list slothbar--bar) nval))
     (slothbar-refresh-modules nval)))
 
-(add-variable-watcher 'slothbar--modules #'slothbar--watch-modules)
 
 (defvar slothbar--module-refresh-timer nil)
 (defun slothbar--start-module-refresh-timer ()
@@ -1130,6 +1129,7 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
               #'slothbar--on-pointer-motion)
     (add-variable-watcher 'slothbar-modules #'slothbar--watch-slothbar-modules)
     (add-variable-watcher 'slothbar-bars #'slothbar--watch-slothbar-bars)
+    (add-variable-watcher 'slothbar--modules #'slothbar--watch-modules)
     (slothbar-show)
     (slothbar-refresh-modules)
     (setq slothbar--enabled t)
@@ -1213,6 +1213,7 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
   (setq slothbar--enabled nil)
   (remove-variable-watcher 'slothbar-modules #'slothbar--watch-slothbar-modules)
   (remove-variable-watcher 'slothbar-bars #'slothbar--watch-slothbar-bars)
+  (remove-variable-watcher 'slothbar--modules #'slothbar--watch-modules)
   (when (fboundp 'slothbar-popup-close-all)
     (slothbar-popup-close-all))
   (dolist (bar slothbar--bars)
