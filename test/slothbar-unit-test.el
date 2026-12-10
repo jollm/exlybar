@@ -1794,6 +1794,29 @@
       (slothbar-module-update-status m))
     (should (equal (slothbar-module-text m) "12.3 12"))))
 
+(ert-deftest slothbar-unit-font-fallback-chain ()
+  "Fallback paths follow the primary and are not promoted."
+  (let ((slothbar-font--color-code-map (vector "/primary" nil))
+        (slothbar-font--fallback-code-map
+         (vector '("/fallback-1" "/fallback-2") '("/fallback"))))
+    (should (equal (slothbar-font--chain 0)
+                   '("/primary" "/fallback-1" "/fallback-2")))
+    (should-not (slothbar-font--chain 1))))
+
+(ert-deftest slothbar-unit-font-fallback-resolution ()
+  "Fallback candidate names resolve to available font paths."
+  (let ((slothbar-font-candidate-fallbacks
+         '(("Available" "Missing") ("Second"))))
+    (cl-letf (((symbol-function 'slothbar-font--filename-search)
+               (lambda (names)
+                 (pcase (car names)
+                   ("Available" "/available")
+                   ("Second" "/second")
+                   (_ nil)))))
+      (let ((map (slothbar-font-map-candidate-fallbacks)))
+        (should (equal (aref map 0) '("/available")))
+        (should (equal (aref map 1) '("/second")))))))
+
 (ert-deftest slothbar-unit-font-vertical-offset ()
   "Vertical offset centers a line box in the bar."
   (cl-letf (((symbol-function 'fontsloth-scale-horizontal-line-metrics)
@@ -1876,11 +1899,11 @@
                    "^1title"
                    "a^1b^2c"))
     (let ((text nil))
-      (cl-letf (((symbol-function 'slothbar-font-find)
-                 (lambda (_fidx) "font"))
+      (cl-letf (((symbol-function 'slothbar-font--chain)
+                 (lambda (_fidx) '("font")))
                 ((symbol-function 'fontsloth-load-font)
                  (lambda (_path) 'font))
-                ((symbol-function 'slothbar-module--create-layout)
+                ((symbol-function 'slothbar-module--create-layout-from-fonts)
                  (lambda (txt &rest _args)
                    (setq text txt)
                    nil)))

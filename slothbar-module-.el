@@ -85,9 +85,11 @@ FIDX is the index into `slothbar-color-map-fg'."
     (fontsloth-layout-finalize l)
     l))
 
-(defun slothbar-module--create-layout-from-fonts (text fonts px x)
+(defun slothbar-module--create-layout-from-fonts
+    (text fonts px x &optional user-data y-offset)
   "Create a `fontsloth-layout' for TEXT using FONTS at PX and offset X.
-The first font is primary; later fonts are per-character fallbacks."
+The first font is primary; later fonts are per-character fallbacks.
+USER-DATA defaults to t and Y-OFFSET to zero."
   (when-let* ((fonts (delq nil fonts))
               (primary (car fonts)))
     (let ((layout (fontsloth-layout-create)))
@@ -95,7 +97,8 @@ The first font is primary; later fonts are per-character fallbacks."
        layout
        (fontsloth-layout-settings-create
         :x x
-        :y (slothbar-font--vertical-offset primary px)))
+        :y (+ (or y-offset 0)
+              (slothbar-font--vertical-offset primary px))))
       (fontsloth-layout-append
        layout fonts
        (fontsloth-layout-text-style-create
@@ -104,7 +107,7 @@ The first font is primary; later fonts are per-character fallbacks."
         :font-index 0
         :fallback-font-indices
         (number-sequence 1 (1- (length fonts)))
-        :user-data t))
+        :user-data (or user-data t)))
       (fontsloth-layout-finalize layout)
       layout)))
 
@@ -118,13 +121,14 @@ LPAD is the module left padding."
            then (if ls (max prev-x (fontsloth-layout-current-pos (car ls)))
                   prev-x) collect
            (if (stringp part)
-               (if-let* ((font-path (slothbar-font-find fidx)))
+               (if-let* ((font-paths (slothbar-font--chain fidx)))
                    (let* ((txt (format-spec part spec 'ignore))
-                          (font (fontsloth-load-font font-path))
+                          (fonts (mapcar #'fontsloth-load-font font-paths))
                           (px (+ (aref slothbar-font-px-size fidx)
                                  (aref slothbar-font-px-delta fidx)))
-                          (l (slothbar-module--create-layout
-                              txt font fidx px prev-x)))
+                          (l (slothbar-module--create-layout-from-fonts
+                              txt fonts px prev-x font-paths
+                              (aref slothbar-font-y-delta fidx))))
                      (push l ls) l)
                  (let ((empty-layout (fontsloth-layout-create
                                       :current-pos (1+ prev-x))))

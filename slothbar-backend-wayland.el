@@ -560,14 +560,13 @@ FG and BG are 8-bit (B G R A) vectors.  LEFT and TOP are buffer pixels."
 
 ;;; Glyph rasterization
 
-(defun slothbar-backend-wayland--glyph (backend font-index glyph-id px scale)
+(defun slothbar-backend-wayland--glyph (backend font-path glyph-id px scale)
   "Return a cached `fontsloth-metrics+pixmap' for GLYPH-ID in BACKEND.
-FONT-INDEX indexes `slothbar-font--color-code-map'; PX is the logical pixel
-size and SCALE the output buffer scale."
-  (let ((key (list font-index glyph-id px scale)))
+FONT-PATH is the selected font path; PX is the logical pixel size and SCALE
+the output buffer scale."
+  (let ((key (list font-path glyph-id px scale)))
     (or (gethash key (slothbar-backend-wayland-glyph-cache backend))
-        (let* ((path (slothbar-font-find font-index))
-               (font (and path (fontsloth-load-font path))))
+        (let ((font (and font-path (fontsloth-load-font font-path))))
           (when font
             (let ((entry (fontsloth-font-rasterize
                           font glyph-id (* px scale))))
@@ -606,12 +605,17 @@ placement."
           (when (fontsloth-layout-glyph-position-p pos)
             (pcase-let* (((cl-struct
                            fontsloth-layout-glyph-position
-                           key x y (user-data font-index)) pos)
+                           key x y (user-data font-data)
+                           (font-index font-index)) pos)
                          ((cl-struct
                            fontsloth-layout-glyph-raster-config
                            glyph-id px) key)
+                         (font-path
+                          (if (listp font-data)
+                              (nth font-index font-data)
+                            (slothbar-font-find font-data)))
                          (entry (slothbar-backend-wayland--glyph
-                                 backend font-index glyph-id px scale)))
+                                 backend font-path glyph-id px scale)))
               (when entry
                 (pcase-let* (((cl-struct
                                fontsloth-metrics+pixmap metrics pixmap) entry)

@@ -1247,6 +1247,8 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
   (remove-variable-watcher 'slothbar-height #'slothbar-font--watch-px-size)
   (remove-variable-watcher 'slothbar-font-candidates
                            #'slothbar-font--watch-font-candidates)
+  (remove-variable-watcher 'slothbar-font-candidate-fallbacks
+                           #'slothbar-font--watch-font-fallbacks)
   (remove-variable-watcher 'slothbar-font--color-code-map
                            #'slothbar-font--watch-px-size))
 
@@ -1274,9 +1276,13 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
     (add-hook 'enable-theme-functions #'slothbar--on-theme-change)
     (add-hook 'disable-theme-functions #'slothbar--on-theme-change)
     (setq  slothbar-color-map-fg (slothbar-color--gen-color-map)
-           slothbar-font--color-code-map (slothbar-font-map-candidates))
+           slothbar-font--color-code-map (slothbar-font-map-candidates)
+           slothbar-font--fallback-code-map
+           (slothbar-font-map-candidate-fallbacks))
     (add-variable-watcher 'slothbar-font-candidates
                           #'slothbar-font--watch-font-candidates)
+    (add-variable-watcher 'slothbar-font-candidate-fallbacks
+                          #'slothbar-font--watch-font-fallbacks)
     (add-variable-watcher 'slothbar-font--color-code-map
                           #'slothbar-font--watch-px-size)
     (slothbar))

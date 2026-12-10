@@ -90,6 +90,15 @@ code-point ranges."
   :type '(repeat (repeat string))
   :group 'slothbar)
 
+(defcustom slothbar-font-candidate-fallbacks nil
+  "Optional fallback font names for each `slothbar-font-candidates' slot.
+Each element corresponds positionally to ^f0, ^f1, and so on.  An element
+is a list of font names used for missing glyphs after the primary font.
+Nil or an empty list disables fallback for that slot.  Fallbacks are never
+promoted to primary when every primary candidate is missing."
+  :type '(repeat (repeat string))
+  :group 'slothbar)
+
 (declare-function font-info "font.c" (name &optional frame))
 
 (defun slothbar-font--filename-search (font-name-list)
@@ -127,9 +136,40 @@ When AS-LIST? is non-nil, return a list instead of a vector."
   (make-vector 10 nil)
   "The font map corresponding to color codes ^f0-^f9.")
 
+(defvar slothbar-font--fallback-code-map
+  (make-vector 10 nil)
+  "Fallback font paths corresponding to color codes ^f0-^f9.")
+
+(defun slothbar-font--fallback-paths (fallbacks)
+  "Resolve FALLBACKS to an ordered list of existing font paths."
+  (let ((names (cond ((null fallbacks) nil)
+                     ((stringp fallbacks) (list fallbacks))
+                     (t fallbacks))))
+    (delete-dups
+     (cl-loop for name in names
+              for path = (slothbar-font--filename-search (list name))
+              when path collect path))))
+
+(defun slothbar-font-map-candidate-fallbacks (&optional fallbacks)
+  "Return a vector of fallback font path lists.
+FALLBACKS defaults to `slothbar-font-candidate-fallbacks'."
+  (let ((map (make-vector 10 nil)))
+    (cl-loop for entry in (or fallbacks slothbar-font-candidate-fallbacks)
+             for index from 0
+             do (aset map index (slothbar-font--fallback-paths entry)))
+    map))
+
+(defun slothbar-font--chain (font-index)
+  "Return primary and fallback font paths for FONT-INDEX."
+  (when-let* ((primary (aref slothbar-font--color-code-map font-index)))
+    (delete-dups
+     (cons primary (aref slothbar-font--fallback-code-map font-index)))))
+
 (defun slothbar-font--apply-color-code-map (candidates)
   "Install CANDIDATES and refresh all font-dependent state."
-  (setq slothbar-font--color-code-map candidates)
+  (setq slothbar-font--color-code-map candidates
+        slothbar-font--fallback-code-map
+        (slothbar-font-map-candidate-fallbacks))
   (when (and (boundp 'slothbar-height) slothbar-height)
     (setq slothbar-font-px-size
           (slothbar-font--precompute-px-sizes slothbar-height candidates)))
@@ -264,6 +304,20 @@ Do this only when OPER eq \\='set and WHERE is nil."
     (setq slothbar-font-y-delta (slothbar-font--compute-y-delta nval))))
 
 (add-variable-watcher 'slothbar-font-px-delta #'slothbar-font--watch-px-delta)
+
+(defun slothbar-font--watch-font-fallbacks (_ nval oper where)
+  "Rebuild fallback font state when the fallback option changes.
+NVAL is the new value; OPER and WHERE filter for direct sets."
+  (when (and (eq 'set oper) (null where)
+             (not (equal nval slothbar-font-candidate-fallbacks)))
+    (setq slothbar-font--fallback-code-map
+          (slothbar-font-map-candidate-fallbacks nval))
+    (when (and (fboundp 'slothbar-refresh-modules)
+               (bound-and-true-p slothbar--enabled))
+      (run-at-time 0 nil
+                   (lambda ()
+                     (setq slothbar--geometry-changed? t)
+                     (slothbar-refresh-modules))))))
 
 (defsubst slothbar-font-find (font-index)
   "Find a font corresponding to color code ^f0-^f9 given FONT-INDEX.

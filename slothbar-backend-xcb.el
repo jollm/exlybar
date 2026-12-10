@@ -642,11 +642,15 @@ This is done in the xcb BACKEND."
     (when (fontsloth-layout-glyph-position-p pos)
       (pcase-let* (((cl-struct
                      fontsloth-layout-glyph-position
-                     key (parent char-code) (user-data font-idx)) pos)
+                     key (parent char-code) (user-data font-data)
+                     (font-index font-index)) pos)
                    (cache (slothbar-backend-xcb--module-surface-cache surface))
                    (cache-key (gethash char-code cache)))
         (unless (equal cache-key key)
-          (let ((font-path (slothbar-font-find font-idx)))
+          (let ((font-path
+                 (if (listp font-data)
+                     (nth font-index font-data)
+                   (slothbar-font-find font-data))))
             (when font-path
               (slothbar-render-load-glyph
                (slothbar-backend-xcb-connection backend)
