@@ -312,6 +312,8 @@ interface.
 + =slothbar-font-candidates= a list of lists where each inner element is
   a font name, highest preference first, and each outer element
   corresponds to format color codes =^f0=-=^f9=
++ =slothbar-font-candidate-fallbacks= optional positional fallback font
+  lists used for missing glyphs in each corresponding =^fN= slot
 + =slothbar-is-bottom= set to =t= to position the bar on the bottom of the
   display
 + =slothbar-margin-y= gap in pixels between the bar and the screen edge.
@@ -412,6 +414,22 @@ then for module format strings using:
 + =^f4= run =M-x nerd-icons-install-fonts= (or install another way)
 
 Customize this variable if you prefer other fonts.
+
+=slothbar-font-candidate-fallbacks= optionally adds glyph fallback fonts to
+the same =^fN= slots.  Each outer element is positionally paired with
+=slothbar-font-candidates=.  A nil or empty element disables fallback for that
+slot:
+
+#+begin_src emacs-lisp
+  (setq slothbar-font-candidate-fallbacks
+        '(("Noto Sans CJK JP" "Symbols Nerd Font")
+          nil
+          ("DejaVu Sans Mono")))
+#+end_src
+
+Fallbacks are used only when the primary font lacks a glyph.  They are not
+promoted when every primary candidate is missing.  Changes refresh running
+bars, and fallback fonts are loaded while building text layouts.
 
 ** With Guix
 

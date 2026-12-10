@@ -94,6 +94,23 @@ internal and configuration APIs may still change between releases.
   and channel-binding coverage.
 - Add backlight progress hit-region, click-to-set, and scroll coverage.
 
+** Font fallback candidates
+
+*** Added
+
+- Add `slothbar-font-candidate-fallbacks`, positionally paired with
+  `slothbar-font-candidates`, for per-slot glyph fallback fonts.
+- Keep fallback fonts separate from primary candidate selection: fallbacks
+  are used only for missing glyphs and are never promoted when no primary
+  candidate is available.
+- Route layout glyphs to their actual fallback font in both XCB and Wayland
+  backends, including glyph caching.
+- Refresh bars when fallback candidates change.
+
+*** Tests
+
+- Add fallback-path resolution and primary/fallback chain unit coverage.
+
 * 0.33.0 - 2026-11-20
 
 ** Wayland tray and dbusmenu
