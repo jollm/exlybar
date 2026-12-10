@@ -111,6 +111,26 @@ internal and configuration APIs may still change between releases.
 
 - Add fallback-path resolution and primary/fallback chain unit coverage.
 
+** Watcher and package hygiene
+
+*** Changed
+
+- Scope EWMH tracking watchers to `slothbar-ewmh-mode` initialization and
+  exit, and move the internal `slothbar--modules` watcher into the bar
+  start/exit lifecycle.
+- Consolidate `slothbar-height` handling into the mode-scoped font-size
+  watcher and remove the duplicate load-time watcher.
+
+*** Fixed
+
+- Avoid defining a top-level non-prefixed `xcb:Atom:_NET_WM_WINDOW_OPACITY`
+  symbol.  Read the interned atom dynamically instead.  This satisfies
+  package-lint without changing popup opacity behavior.
+
+*** Tests
+
+- Add coverage for height-driven pixel-size and geometry refresh.
+
 * 0.33.0 - 2026-11-20
 
 ** Wayland tray and dbusmenu
