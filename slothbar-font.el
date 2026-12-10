@@ -265,7 +265,14 @@ or `slothbar-font--color-code-map'."
       (when (or height font-map slothbar-height)
         (setq slothbar-font-px-size
               (slothbar-font--precompute-px-sizes
-               (or height slothbar-height) (or font-map slothbar-font--color-code-map)))))))
+               (or height slothbar-height)
+               (or font-map slothbar-font--color-code-map))))
+      (when (and (eq sym 'slothbar-height)
+                 (fboundp 'slothbar-refresh-modules)
+                 (bound-and-true-p slothbar--enabled))
+        (when (boundp 'slothbar--geometry-changed?)
+          (setq slothbar--geometry-changed? t))
+        (run-at-time 0 nil #'slothbar-refresh-modules)))))
 
 (defcustom slothbar-font-px-delta
   [0.0

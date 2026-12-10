@@ -1870,6 +1870,24 @@
     (let ((slothbar-height 8))
       (should (= (slothbar-font--vertical-offset 'font 12) 0.0)))))
 
+(ert-deftest slothbar-unit-font-height-watcher ()
+  "The font-size watcher refreshes geometry when the bar height changes."
+  (let ((slothbar-height 20)
+        (slothbar--enabled t)
+        (slothbar--geometry-changed? nil)
+        (slothbar-font-px-size nil)
+        (refreshed nil))
+    (cl-letf (((symbol-function 'slothbar-font--precompute-px-sizes)
+               (lambda (&rest _) :resized))
+              ((symbol-function 'run-at-time)
+               (lambda (_time _repeat fn) (funcall fn)))
+              ((symbol-function 'slothbar-refresh-modules)
+               (lambda () (setq refreshed t))))
+      (slothbar-font--watch-px-size 'slothbar-height 24 'set nil)
+      (should (eq slothbar-font-px-size :resized))
+      (should slothbar--geometry-changed?)
+      (should refreshed))))
+
 (ert-deftest slothbar-unit-font-px-scale-watcher ()
   "Changing the font scale recomputes pixel sizes."
   (let ((slothbar-height 30)

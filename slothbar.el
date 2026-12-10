@@ -724,18 +724,6 @@ Cancel any existing timer first so repeated startup paths cannot duplicate it."
   (setq slothbar--module-refresh-timer
         (run-at-time nil 10 #'slothbar-refresh-modules)))
 
-(defun slothbar--watch-height (_ nval oper where)
-  "Refresh modules when changing `slothbar-height'.
-
-Refresh only when OPER eq \\='set and WHERE is nil.
-NVAL is check against the existing value for any changes."
-  (when (and slothbar--enabled (not where) (eq 'set oper)
-             (not (eql nval slothbar-height)))
-    (setq slothbar--geometry-changed? t)
-    (run-at-time 0 nil #'slothbar-refresh-modules)))
-
-(add-variable-watcher 'slothbar-height #'slothbar--watch-height)
-
 (defun slothbar--construct-modules (&optional bar modules)
   "Construct MODULES for BAR, or the current environment when BAR is nil."
   (let* ((config (and bar (slothbar-config bar)))
