@@ -71,9 +71,6 @@
 (declare-function slothbar-popup-done-function "slothbar-popup" (popup))
 (declare-function slothbar-popup-destroy "slothbar-popup" (popup))
 
-(defvar xcb:Atom:_NET_WM_WINDOW_OPACITY nil
-  "The EWMH window opacity atom, interned when needed.")
-
 (defgroup slothbar-backend-xcb nil
   "X11/xcb backend options."
   :group 'slothbar)
@@ -835,7 +832,8 @@ Render round-trip."
   (xcb:+request connection
       (make-instance 'xcb:icccm:-ChangeProperty
                      :window window
-                     :property xcb:Atom:_NET_WM_WINDOW_OPACITY
+                     :property (symbol-value
+                                'xcb:Atom:_NET_WM_WINDOW_OPACITY)
                      :type xcb:Atom:CARDINAL
                      :format 32
                      :data (list (slothbar-backend-xcb--popup-opacity-value
