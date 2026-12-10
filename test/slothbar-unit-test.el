@@ -2957,6 +2957,19 @@
     (slothbar-menu--blend-image frame 1 1 0 0 (list 1 1 [255 255 255 128]))
     (should (equal (vconcat frame) [128 128 128 255]))))
 
+(ert-deftest slothbar-unit-popup-background-opacity-watcher ()
+  "Background-opacity changes redraw every active popup."
+  (let* ((redraws 0)
+         (popup (slothbar-popup--make
+                 :redraw-function (lambda () (cl-incf redraws))))
+         (slothbar-popup--active (list popup)))
+    (slothbar-popup--watch-background-opacity
+     'slothbar-popup-background-opacity 0.5 'set nil)
+    (should (= redraws 1))
+    (slothbar-popup--watch-background-opacity
+     'slothbar-popup-background-opacity 0.5 'let nil)
+    (should (= redraws 1))))
+
 (ert-deftest slothbar-unit-popup-background-alpha ()
   "Background opacity resolves to an 8-bit alpha value."
   (let ((slothbar-popup-background-opacity nil))

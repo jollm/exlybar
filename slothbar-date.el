@@ -820,7 +820,15 @@ OPERATION and WHERE limit this to direct set operations."
                   (lambda ()
                     (setq slothbar-date--open-modules
                           (delq m slothbar-date--open-modules))
-                    (setf (slothbar-date-calendar-popup m) nil)))
+                    (setf (slothbar-date-calendar-popup m) nil))
+                  (slothbar-popup-redraw-function popup)
+                  (lambda ()
+                    (when-let* ((current (slothbar-date-calendar-popup m))
+                                (view (slothbar-date--calendar-view m)))
+                      (slothbar-popup-present
+                       current
+                       (slothbar-date--calendar-render
+                        view width height cell row-height)))))
             (slothbar-popup-present
                                popup (slothbar-date--calendar-render
                                       view width height cell row-height))

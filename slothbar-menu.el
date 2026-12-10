@@ -576,7 +576,8 @@ the text dimensions.  ROW-X and ROW-Y are the text origin."
     ;; A deferred done event from this popup must not close its replacement.
     (setf (slothbar-popup-done-function popup) nil
           (slothbar-popup-motion-function popup) nil
-          (slothbar-popup-button-function popup) nil)
+          (slothbar-popup-button-function popup) nil
+          (slothbar-popup-redraw-function popup) nil)
     (slothbar-popup-destroy popup))
   (when (eq menu slothbar-menu--active)
     (setq slothbar-menu--active nil))
@@ -740,7 +741,11 @@ Return the `slothbar-popup' or nil."
             (lambda (px py button)
               (slothbar-menu-click menu px py button))
             (slothbar-popup-done-function popup)
-            (lambda () (slothbar-menu-close menu)))
+            (lambda () (slothbar-menu-close menu))
+            (slothbar-popup-redraw-function popup)
+            (lambda ()
+              (slothbar-popup-present
+               popup (slothbar-menu-render-frame menu))))
       (slothbar-menu--watch menu)
       (slothbar-popup-present popup frame)
       popup)))

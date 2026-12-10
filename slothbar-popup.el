@@ -33,6 +33,7 @@
   motion-function
   button-function
   done-function
+  redraw-function
   (destroyed nil))
 
 (defvar slothbar-popup--active nil
@@ -73,6 +74,17 @@ NEWVAL is the new opacity; OPERATION and WHERE filter for direct sets."
            (slothbar-popup-state popup)
            newval))))))
 
+(defun slothbar-popup--watch-background-opacity
+    (_symbol _newval operation where)
+  "Redraw active popups when `slothbar-popup-background-opacity' changes.
++SYMBOL and NEWVAL are ignored; OPERATION and WHERE filter for direct sets."
+  (when (and (eq operation 'set) (null where))
+    (dolist (popup (copy-sequence slothbar-popup--active))
+      (when-let* ((redraw (slothbar-popup-redraw-function popup)))
+        (ignore-errors (funcall redraw))))))
+
+(add-variable-watcher 'slothbar-popup-background-opacity
+                      #'slothbar-popup--watch-background-opacity)
 (add-variable-watcher 'slothbar-popup-opacity
                       #'slothbar-popup--watch-opacity)
 
