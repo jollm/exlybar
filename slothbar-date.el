@@ -163,7 +163,8 @@ Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
   (calendar-year nil :type 'integer)
   (calendar-month nil :type 'integer)
   (calendar-context nil :type 'symbol)
-  (calendar-current nil))
+  (calendar-current nil)
+  (hover nil :type 'boolean))
 
 (defun slothbar-date--zone-color ()
   "Decide the seasonal zone color using solar equinox/solstice calculations."
@@ -235,11 +236,17 @@ padding.  WEEK-START is 0 for Sunday (the default) through 6."
 
 (defun slothbar-date-format-format (m)
   "This is the default format-fn that is applied to module M's format."
-  (apply (slothbar-date--calendar-string-fn-or-default
-          m (slothbar-date-calendar m))
-   (format-spec (slothbar-module-format m)
-                (slothbar-date--format-fn-spec (slothbar-date--zone-color)) t)
-   nil))
+  (let ((text
+         (apply (slothbar-date--calendar-string-fn-or-default
+                 m (slothbar-date-calendar m))
+                (format-spec
+                 (slothbar-module-format m)
+                 (slothbar-date--format-fn-spec
+                  (slothbar-date--zone-color)) t)
+                nil)))
+    (if (slothbar-date-hover m)
+        (concat "^B" text "^b")
+      text)))
 
 (defun slothbar-date--cycle-format (m step)
   "Cycle M's format preset by STEP and refresh it."
@@ -849,6 +856,16 @@ OPERATION and WHERE limit this to direct set operations."
                                popup (slothbar-date--calendar-render
                                       view width height cell row-height))
             popup))))))
+
+(cl-defmethod slothbar-module-hover ((m slothbar-date) x _y)
+  "Highlight M when X is non-nil; Y is ignored."
+  (let ((hover (and x t)))
+    (unless (eq hover (slothbar-date-hover m))
+      (setf (slothbar-date-hover m) hover
+            (slothbar-module-needs-refresh? m) t)
+      (when (and (slothbar-enabled-p)
+                 (slothbar-module--backend m))
+        (slothbar-refresh-modules nil (slothbar-module--bar m))))))
 
 (cl-defmethod slothbar-module-click ((m slothbar-date) x _y button)
   "Open or close M's calendar popup for a left/right BUTTON at X."

@@ -97,7 +97,9 @@ See `slothbar-color-zone'"
   (last-nonzero 50 :type 'number
                 :documentation "Last non-zero volume percentage.")
   (muted nil :type 'boolean
-         :documentation "Non-nil when the module last muted the channel."))
+         :documentation "Non-nil when the module last muted the channel.")
+  (hover-region nil
+                :documentation "Interactive region under the pointer: icon or progress."))
 
 (defun slothbar-volume-current-progress (pct)
   "Build a progress bar corresponding to the current PCT."
@@ -105,19 +107,26 @@ See `slothbar-color-zone'"
    (max 0 (min 100 pct))
    slothbar-volume-progress-increment slothbar-volume-color-zones))
 
-(defun slothbar-volume--format-fn-spec (status)
-  "Build the `format-spec' spec used by the format-fn given STATUS."
-  `((?p . ,(concat
-            "^Mv"
-            (slothbar-volume-current-progress
-             (or (plist-get status :percent) 0))
-            "^M;"))))
+(defun slothbar-volume--format-fn-spec (m status)
+  "Build the `format-spec' spec for M given STATUS."
+  (let* ((hovered (eq (slothbar-volume-hover-region m) 'progress))
+         (bar (slothbar-volume-current-progress
+               (or (plist-get status :percent) 0))))
+    `((?p . ,(concat
+              "^Mv"
+              (if hovered "^B" "")
+              bar
+              (if hovered "^b" "")
+              "^M;")))))
 
 (defun slothbar-volume-format-format (m)
   "This is the default format-fn that is applied to module M's format."
   (let ((default-directory (f-full "~")))
-    (format-spec (slothbar-module-format m)
-		 (slothbar-volume--format-fn-spec (slothbar-volume--get-status m)) t)))
+    (let ((status (slothbar-volume--get-status m)))
+      (format-spec (slothbar-module-format m)
+                   (append (slothbar-volume--format-fn-spec m status)
+                           (slothbar-volume--format-spec m status))
+                   t))))
 
 (defun slothbar-volume--amixer-muted-p (channel)
   "Return non-nil when CHANNEL is muted according to amixer."
@@ -157,9 +166,11 @@ M's last successful percentage and mute state."
   (let* ((pct (or (plist-get status :percent) 0))
          (muted (plist-get status :muted))
          (icons (slothbar-module-icon m))
-         (icon (or (and muted (cdr (assoc -1 icons)))
-                   (slothbar-color-choose-icon pct icons))))
-    `((?i . ,(string icon)))))
+         (icon (string
+                (or (and muted (cdr (assoc -1 icons)))
+                    (slothbar-color-choose-icon pct icons))))
+         (hovered (eq (slothbar-volume-hover-region m) 'icon)))
+    `((?i . ,(if hovered (concat "^B" icon "^b") icon)))))
 
 (defun slothbar-volume--amixer-backend-p ()
   "Return non-nil when the configured volume backend is amixer."
@@ -296,6 +307,23 @@ M's last successful percentage and mute state."
      ((when-let* ((percent (slothbar-volume--percent-at-x m x)))
         (when percent
           (slothbar-volume--set-volume m percent)))))))
+
+(cl-defmethod slothbar-module-hover ((m slothbar-volume) x y)
+  "Highlight M's icon or progress bar under X, Y."
+  (let* ((region
+          (when (and x y)
+            (cond
+             ((when-let* ((icon (slothbar-volume--icon-region m)))
+                (and (>= x (car icon)) (< x (cdr icon))))
+              'icon)
+             ((and (slothbar-volume--percent-at-x m x) 'progress)))))
+         (changed (not (eq region (slothbar-volume-hover-region m)))))
+    (when changed
+      (setf (slothbar-volume-hover-region m) region
+            (slothbar-module-needs-refresh? m) t)
+      (when (and (slothbar-enabled-p)
+                 (slothbar-module--backend m))
+        (slothbar-refresh-modules nil (slothbar-module--bar m))))))
 
 (cl-defmethod slothbar-module-action
   ((m slothbar-volume) action _x _y)

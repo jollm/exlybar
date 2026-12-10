@@ -51,6 +51,9 @@
 (require 'slothbar-color)
 (require 'slothbar-module-)
 
+(declare-function slothbar-enabled-p "slothbar" ())
+(declare-function slothbar-refresh-modules "slothbar" (&optional modules bar))
+
 (defgroup slothbar-backlight nil
   "An Slothbar backlight module."
   :group 'slothbar)
@@ -72,7 +75,9 @@ See `slothbar-color-zone'"
                          (format "^8^f2^[^f1%i^]%p")
                          (format-fn #'slothbar-backlight-format-format))
                (:constructor slothbar-backlight-create)
-               (:copier nil)))
+               (:copier nil))
+  "A backlight module."
+  (hover nil :type 'boolean))
 
 (defun slothbar-backlight-current-progress ()
   "Build a progress bar corresponding to the current state."
@@ -80,11 +85,15 @@ See `slothbar-color-zone'"
    (backlight--current-percentage)
    slothbar-backlight-progress-increment slothbar-backlight-color-zones))
 
-(defun slothbar-backlight--format-fn-spec ()
-  "Build the `format-spec' spec used by the format-fn."
-  `((?p . ,(concat "^Mb"
-                   (slothbar-backlight-current-progress)
-                   "^M;"))))
+(defun slothbar-backlight--format-fn-spec (m)
+  "Build the `format-spec' spec for M."
+  (let ((hovered (slothbar-backlight-hover m)))
+    `((?p . ,(concat
+              "^Mb"
+              (if hovered "^B" "")
+              (slothbar-backlight-current-progress)
+              (if hovered "^b" "")
+              "^M;")))))
 
 (defun slothbar-backlight--progress-region (m)
   "Return the clickable progress-bar interior of M as (LEFT . RIGHT)."
@@ -143,7 +152,7 @@ When UP is non-nil, increase the brightness; otherwise decrease it."
 (defun slothbar-backlight-format-format (m)
   "This is the default format-fn applied to module M's format."
   (format-spec (slothbar-module-format m)
-               (slothbar-backlight--format-fn-spec) t))
+               (slothbar-backlight--format-fn-spec m) t))
 
 (defun slothbar-backlight--format-spec (icon)
   "Build the `format-spec' with ICON used to generate module text."
@@ -174,6 +183,16 @@ When UP is non-nil, increase the brightness; otherwise decrease it."
   (when (eq button :left)
     (when-let* ((percent (slothbar-backlight--percent-at-x m x)))
       (slothbar-backlight--set-percent m percent))))
+
+(cl-defmethod slothbar-module-hover ((m slothbar-backlight) x y)
+  "Highlight M's progress bar under X, Y."
+  (let ((hover (and x y (slothbar-backlight--percent-at-x m x) t)))
+    (unless (eq hover (slothbar-backlight-hover m))
+      (setf (slothbar-backlight-hover m) hover
+            (slothbar-module-needs-refresh? m) t)
+      (when (and (slothbar-enabled-p)
+                 (slothbar-module--backend m))
+        (slothbar-refresh-modules nil (slothbar-module--bar m))))))
 
 (cl-defmethod slothbar-module-action
   ((m slothbar-backlight) action _x _y)

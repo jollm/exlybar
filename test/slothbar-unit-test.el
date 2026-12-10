@@ -446,6 +446,49 @@
       (should (equal (nreverse seen)
                      '((set 40 "Capture") (nudge 5 "Capture")))))))
 
+(ert-deftest slothbar-unit-volume-hover-format ()
+  "Volume hover state brightens only the hovered region."
+  (let ((m (slothbar-volume-create))
+        (status '(:percent 50 :muted nil)))
+    (setf (slothbar-volume-hover-region m) 'progress)
+    (should (string-match-p (regexp-quote "^B")
+                            (alist-get ?p
+                                       (slothbar-volume--format-fn-spec m status))))
+    (setf (slothbar-volume-hover-region m) 'icon)
+    (should (string-match-p (regexp-quote "^B")
+                            (alist-get ?i
+                                       (slothbar-volume--format-spec m status))))
+    (setf (slothbar-volume-hover-region m) nil)
+    (should-not (string-match-p
+                 (regexp-quote "^B") (alist-get ?p (slothbar-volume--format-fn-spec m status))))))
+
+(ert-deftest slothbar-unit-volume-hover-format-expands-icon ()
+  "Hover color codes are part of the pre-layout format string."
+  (let ((m (slothbar-volume-create)))
+    (setf (slothbar-volume-hover-region m) 'icon)
+    (cl-letf (((symbol-function 'slothbar-volume--get-status)
+               (lambda (_m) '(:percent 50 :muted nil))))
+      (should (string-match-p
+               (regexp-quote "^B")
+               (slothbar-volume-format-format m))))))
+
+(ert-deftest slothbar-unit-backlight-hover-format ()
+  "Backlight hover state brightens its progress bar."
+  (let ((m (slothbar-backlight-create)))
+    (cl-letf (((symbol-function 'slothbar-backlight-current-progress)
+               (lambda () "bar")))
+      (setf (slothbar-backlight-hover m) t)
+      (should (string-match-p
+               (regexp-quote "^B") (alist-get ?p (slothbar-backlight--format-fn-spec m)))))))
+
+(ert-deftest slothbar-unit-date-hover-whole-module ()
+  "Date hover covers the whole module area."
+  (let ((m (slothbar-date-create)))
+    (slothbar-module-hover m 1 0)
+    (should (slothbar-date-hover m))
+    (slothbar-module-hover m nil nil)
+    (should-not (slothbar-date-hover m))))
+
 (ert-deftest slothbar-unit-volume-progress-hit-region ()
   "The marked progress bar maps click positions to percentages."
   (let ((m (slothbar-volume-create))
@@ -2001,12 +2044,12 @@
         (plain (alist-get
                 ?w (slothbar-workspaces--format-fn-spec
                     '(("1" (:current)) ("2" (:inactive))) 1))))
-    (should (string-match-p "\\^B" hovered))
+    (should (string-match-p (regexp-quote "^B") hovered))
     (should (string-match-p "\\^b" hovered))
-    (should-not (string-match-p "\\^B"
+    (should-not (string-match-p (regexp-quote "^B")
                                 (substring plain 0
                                            (string-match "\\^M1" plain))))
-    (should (string-match-p "\\^B" plain))))
+    (should (string-match-p (regexp-quote "^B") plain))))
 
 (cl-defstruct (slothbar-unit-focus-backend
                (:include slothbar-unit-backend))
