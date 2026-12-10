@@ -146,6 +146,32 @@ LPAD is the module left padding."
                 else collect l)
       ,current-pos)))
 
+(defun slothbar-module--extent-regions (layout)
+  "Return marked extents from LAYOUT as (TAG START END) lists.
+START and END are the minimum and maximum glyph x coordinates."
+  (let ((tag nil)
+        (start nil)
+        (end nil)
+        (regions nil))
+    (dolist (item layout)
+      (cond
+       ((and (consp item) (eq (car item) :mark-extent))
+        (setq tag (cadr item)
+              start nil
+              end nil))
+       ((and (consp item) (eq (car item) :end-extent))
+        (when (and tag start end)
+          (push (list tag start end) regions))
+        (setq tag nil))
+       ((fontsloth-layout-glyph-position-p item)
+        (when tag
+          (let ((left (fontsloth-layout-glyph-position-x item))
+                (right (+ (fontsloth-layout-glyph-position-x item)
+                          (fontsloth-layout-glyph-position-width item))))
+            (setq start (if start (min start left) left)
+                  end (if end (max end right) right)))))))
+    (nreverse regions)))
+
 (cl-defmethod slothbar-module-layout ((m slothbar-module))
   "Give module M a layout.
 This default primary method uses a result from fontsloth-layout to set
