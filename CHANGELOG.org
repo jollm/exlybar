@@ -74,6 +74,26 @@ internal and configuration APIs may still change between releases.
   blending, and Wayland ARGB conversion.
 - Exercise the XCB ARGB popup path in the Xvfb smoke test.
 
+** Volume and backlight interactivity
+
+*** Added
+
+- Add volume icon click-to-mute with independent muted state, a muted icon,
+  amixer `[off]` detection, and a custom mute-probe hook for other backends.
+- Add volume progress-bar click-to-set and scroll-wheel nudging controlled by
+  `slothbar-volume-scroll-step`.
+- Bind the module's `:channel` dynamically for volume set, nudge, and mute
+  operations.
+- Add backlight progress-bar click-to-set and scroll-wheel nudging using the
+  backlight package's threshold-aware increments.
+- Extract the shared marked-extent scanner for module hit regions.
+
+*** Tests
+
+- Add volume progress hit-region, click-to-set, scroll, mute, status-plist,
+  and channel-binding coverage.
+- Add backlight progress hit-region, click-to-set, and scroll coverage.
+
 * 0.33.0 - 2026-11-20
 
 ** Wayland tray and dbusmenu
