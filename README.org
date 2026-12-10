@@ -61,6 +61,32 @@ unsupported and disable themselves.
 Calendar popups are available on both display backends: X11 uses an
 override-redirect popup window and Wayland uses an xdg-popup.
 
+** Popup appearance
+
+Popup menus and calendar views honor =slothbar-popup-opacity=, a whole-popup
+opacity multiplier from 0.0 to 1.0:
+
+#+begin_src emacs-lisp
+  (setq slothbar-popup-opacity 0.9)
+#+end_src
+
+For a translucent background with opaque text and icons, set
+=slothbar-popup-background-opacity= instead:
+
+#+begin_src emacs-lisp
+  (setq slothbar-popup-background-opacity 0.6)
+#+end_src
+
+When this is nil, the background remains opaque and
+=slothbar-popup-opacity= controls the whole popup.  Changes apply to open
+menus and calendar popups immediately.
+
+On X11, =slothbar-xcb-popup-argb= (default t) uses a 32-bit ARGB popup when
+the X server exposes a suitable visual.  True background transparency also
+requires a compositing manager.  If no suitable visual is available, X11
+falls back to an opaque popup and uses =_NET_WM_WINDOW_OPACITY= for
+whole-window opacity.
+
 ** Displaying modules
 
 The customizable variable =slothbar-modules= is a list of either

@@ -53,6 +53,27 @@ internal and configuration APIs may still change between releases.
 - Align XCB glyph origins with the XRender rule that glyph-set offsets are
   subtracted from the requested origin, matching Wayland's text baseline.
 
+** Popup opacity and ARGB surfaces
+
+*** Added
+
+- Add `slothbar-popup-opacity` for whole-popup opacity across menus and
+  calendar views.
+- Add `slothbar-popup-background-opacity` for translucent backgrounds while
+  keeping text and icons at the whole-popup opacity.
+- Add `slothbar-xcb-popup-argb`, defaulting to t, to use depth-32 ARGB X11
+  popups when the X server exposes a suitable visual.
+- Apply opacity to open popups immediately when either opacity setting changes.
+- Present Wayland popup frames as premultiplied ARGB.
+- Fall back to opaque X11 popups and `_NET_WM_WINDOW_OPACITY` when no suitable
+  ARGB visual is available.
+
+*** Tests
+
+- Add unit coverage for opacity watchers, background alpha, source-over
+  blending, and Wayland ARGB conversion.
+- Exercise the XCB ARGB popup path in the Xvfb smoke test.
+
 * 0.33.0 - 2026-11-20
 
 ** Wayland tray and dbusmenu
