@@ -82,7 +82,63 @@ See `slothbar-color-zone'"
 
 (defun slothbar-backlight--format-fn-spec ()
   "Build the `format-spec' spec used by the format-fn."
-  `((?p . ,(slothbar-backlight-current-progress))))
+  `((?p . ,(concat "^Mb"
+                   (slothbar-backlight-current-progress)
+                   "^M;"))))
+
+(defun slothbar-backlight--progress-region (m)
+  "Return the clickable progress-bar interior of M as (LEFT . RIGHT)."
+  (let* ((regions (slothbar-module--extent-regions
+                   (slothbar-module-text-layout m)))
+         (region (cl-find ?b regions :key #'car)))
+    (when region
+      (let* ((start (nth 1 region))
+             (end (nth 2 region))
+             (steps (+ 2 (max 1
+                              (/ 100 slothbar-backlight-progress-increment))))
+             (cell (max 1 (/ (- end start) steps)))
+             (left (+ start cell))
+             (right (- end cell)))
+        (when (> right left)
+          (cons left right))))))
+
+(defun slothbar-backlight--percent-at-x (m x)
+  "Return the percentage represented by X in M's progress bar, or nil."
+  (when-let* ((region (slothbar-backlight--progress-region m)))
+    (let ((left (car region))
+          (right (cdr region)))
+      (when (and (>= x left) (< x right))
+        (round (* 100 (/ (- x left) (float (- right left)))))))))
+
+(defun slothbar-backlight--set-percent (m percent)
+  "Set M's backlight to PERCENT and refresh backlight modules."
+  (condition-case err
+      (progn
+        (backlight--begin)
+        (backlight--set-brightness
+         (backlight--from-percent (max 0 (min 100 percent))))
+        (slothbar-module-update-status m)
+        (slothbar-module--refresh-all-by-name "backlight")
+        t)
+    (error
+     (slothbar--log-debug* "backlight set failed: %S" err)
+     nil)))
+
+(defun slothbar-backlight--nudge (m up)
+  "Adjust M's backlight by one package increment.
+When UP is non-nil, increase the brightness; otherwise decrease it."
+  (condition-case err
+      (progn
+        (let ((amount (backlight--get-inc-amount)))
+          (if up
+              (backlight-inc amount)
+            (backlight-dec amount)))
+        (slothbar-module-update-status m)
+        (slothbar-module--refresh-all-by-name "backlight")
+        t)
+    (error
+     (slothbar--log-debug* "backlight nudge failed: %S" err)
+     nil)))
 
 (defun slothbar-backlight-format-format (m)
   "This is the default format-fn applied to module M's format."
@@ -112,6 +168,20 @@ See `slothbar-color-zone'"
   (advice-add 'backlight--set-brightness
               :after #'slothbar-backlight--set-brightness-advice)
   (slothbar-module-update-status m))
+
+(cl-defmethod slothbar-module-click ((m slothbar-backlight) x _y button)
+  "Set M's backlight from X on its progress bar when BUTTON is :left."
+  (when (eq button :left)
+    (when-let* ((percent (slothbar-backlight--percent-at-x m x)))
+      (slothbar-backlight--set-percent m percent))))
+
+(cl-defmethod slothbar-module-action
+  ((m slothbar-backlight) action _x _y)
+  "Adjust M's backlight on scroll ACTION."
+  (pcase action
+    ((or :scroll-up :scroll-down)
+     (slothbar-backlight--nudge m (eq action :scroll-up)))
+    (_ (cl-call-next-method))))
 
 (cl-defmethod slothbar-module-exit :after ((_ slothbar-backlight))
   "Tear down module M."
