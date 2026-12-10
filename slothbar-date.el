@@ -162,7 +162,8 @@ Each entry is a (NAME . [FORMAT-STRING (FORMAT-STRING CALENDAR)]) pair."
   (calendar-popup nil)
   (calendar-year nil :type 'integer)
   (calendar-month nil :type 'integer)
-  (calendar-context nil :type 'symbol))
+  (calendar-context nil :type 'symbol)
+  (calendar-current nil))
 
 (defun slothbar-date--zone-color ()
   "Decide the seasonal zone color using solar equinox/solstice calculations."
@@ -678,18 +679,33 @@ In order of preference:
 
 (defun slothbar-date--calendar-sync (m)
   "Synchronize M's calendar year/month with its selected calendar.
-Clear stale Gregorian state when the calendar changes."
+Clear stale state when the calendar changes.  If M was showing the
+previous current period, advance it when the current day/month changes;
+preserve an explicitly navigated month."
   (let* ((calendar (slothbar-date--select-calendar m))
-         (context (slothbar-date-calendar-context m)))
-    (unless (eq context calendar)
-      (let ((current (slothbar-calendar-current-year-month calendar)))
-        (if current
-            (setf (slothbar-date-calendar-year m) (nth 0 current)
-                  (slothbar-date-calendar-month m) (nth 1 current)
-                  (slothbar-date-calendar-context m) calendar)
-          (setf (slothbar-date-calendar-year m) nil
-                (slothbar-date-calendar-month m) nil
-                (slothbar-date-calendar-context m) nil))))))
+         (context (slothbar-date-calendar-context m))
+         (current (slothbar-calendar-current-year-month calendar))
+         (old-current (slothbar-date-calendar-current m))
+         (viewing (list (slothbar-date-calendar-year m)
+                        (slothbar-date-calendar-month m))))
+    (cond
+     ((not (eq context calendar))
+      (if current
+          (setf (slothbar-date-calendar-year m) (nth 0 current)
+                (slothbar-date-calendar-month m) (nth 1 current)
+                (slothbar-date-calendar-context m) calendar
+                (slothbar-date-calendar-current m) current)
+        (setf (slothbar-date-calendar-year m) nil
+              (slothbar-date-calendar-month m) nil
+              (slothbar-date-calendar-context m) nil
+              (slothbar-date-calendar-current m) nil)))
+     (current
+      (when (and old-current
+                 (not (equal current old-current))
+                 (equal viewing old-current))
+        (setf (slothbar-date-calendar-year m) (nth 0 current)
+              (slothbar-date-calendar-month m) (nth 1 current)))
+      (setf (slothbar-date-calendar-current m) current)))))
 
 (defvar slothbar-date--week-start-subscribers 0
   "Number of date modules watching `calendar-week-start-day'.")

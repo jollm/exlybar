@@ -2801,6 +2801,38 @@
                     (delq nil (apply #'append
                                     (slothbar-calendar-view-rows view)))))))
 
+(ert-deftest slothbar-unit-date-current-period-rollover ()
+  "Opening the current period advances after a day or month boundary."
+  (let ((m (slothbar-date-create :calendar 'gregorian))
+        (now '(2026 1)))
+    (cl-letf (((symbol-function 'slothbar-calendar-current-year-month)
+               (lambda (&optional _calendar) now)))
+      (slothbar-date--calendar-sync m)
+      (should (equal (list (slothbar-date-calendar-year m)
+                           (slothbar-date-calendar-month m))
+                     '(2026 1)))
+      (setq now '(2026 2))
+      (slothbar-date--calendar-sync m)
+      (should (equal (list (slothbar-date-calendar-year m)
+                           (slothbar-date-calendar-month m))
+                     '(2026 2)))
+      (setf (slothbar-date-calendar-year m) 2025
+            (slothbar-date-calendar-month m) 12)
+      (setq now '(2026 3))
+      (slothbar-date--calendar-sync m)
+      (should (equal (list (slothbar-date-calendar-year m)
+                           (slothbar-date-calendar-month m))
+                     '(2025 12)))))
+  (let ((m (slothbar-date-create :calendar 'mayan))
+        (now (list 100 0)))
+    (cl-letf (((symbol-function 'slothbar-calendar-current-year-month)
+               (lambda (&optional _calendar) now)))
+      (slothbar-date--calendar-sync m)
+      (should (= 100 (slothbar-date-calendar-year m)))
+      (setq now (list 101 0))
+      (slothbar-date--calendar-sync m)
+      (should (= 101 (slothbar-date-calendar-year m))))))
+
 (ert-deftest slothbar-unit-calendar-julian-bissextile ()
   "Julian bissextile numbering repeats 24 and shifts later days."
   (should (= 24 (slothbar-julian--bissextile-day 2024 2 24)))
