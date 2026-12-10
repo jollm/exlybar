@@ -390,6 +390,51 @@
       (push slothbar-font-px-size seen))
     (should (equal seen '([30] [20])))))
 
+(ert-deftest slothbar-unit-volume-icon-click-mute ()
+  "Volume clicks on the leading icon toggle mute."
+  (let ((m (slothbar-volume-create)))
+    (setf (slothbar-module-text-layout m)
+          (list (fontsloth-layout-glyph-position-create :x 2 :width 8)))
+    (should (equal (slothbar-volume--icon-region m) '(2 . 10)))
+    (let (toggles)
+      (cl-letf (((symbol-function 'slothbar-volume--toggle-mute)
+                 (lambda (_m) (push t toggles))))
+        (should-not (slothbar-module-click m 1 0 :left))
+        (should-not toggles)
+        (should (slothbar-module-click m 3 0 :left))
+        (should (equal toggles '(t)))))))
+
+(ert-deftest slothbar-unit-volume-mute-toggle ()
+  "The amixer path sends a toggle command and refreshes the module."
+  (let ((m (slothbar-volume-create))
+        (volume-backend 'volume-amixer-backend)
+        (calls nil)
+        (refreshed nil))
+    (cl-letf (((symbol-function 'volume-default-channel)
+               (lambda () "Master"))
+              ((symbol-function 'volume-amixer-call)
+               (lambda (&rest args) (push args calls) "[0%] [off]"))
+              ((symbol-function 'slothbar-module-update-status)
+               (lambda (_m) nil))
+              ((symbol-function 'slothbar-module--refresh-all-by-name)
+               (lambda (name) (setq refreshed name))))
+      (should (slothbar-volume--toggle-mute m))
+      (should (cl-some (lambda (call) (member "toggle" call)) calls))
+      (should (equal refreshed "volume")))))
+
+(ert-deftest slothbar-unit-volume-status-plist ()
+  "Volume status includes percentage and mute state."
+  (let ((m (slothbar-volume-create))
+        (volume-backend 'volume-amixer-backend))
+    (cl-letf (((symbol-function 'volume-get) (lambda () 42))
+              ((symbol-function 'volume-default-channel) (lambda () "Master"))
+              ((symbol-function 'volume-amixer-call) (lambda (&rest _) "[42%] [off]")))
+      (let ((status (slothbar-volume--get-status m)))
+        (should (= 42 (plist-get status :percent)))
+        (should (plist-get status :muted))
+        (should (equal (alist-get ?i (slothbar-volume--format-spec m status))
+                       (string (cdr (assoc -1 (slothbar-module-icon m))))))))))
+
 (ert-deftest slothbar-unit-volume-backend-error ()
   "A volume backend failure retains the last good reading."
   (let ((module (slothbar-volume-create :name "volume")))
@@ -397,7 +442,7 @@
     (cl-letf (((symbol-function 'volume-get)
                (lambda ()
                  (error "Process `amixer get Capture' exited abnormally"))))
-      (should (= 42 (slothbar-volume--get-status module)))
+      (should (= 42 (plist-get (slothbar-volume--get-status module) :percent)))
       (should-not
        (condition-case nil
            (progn (slothbar-module-update-status module) nil)

@@ -61,6 +61,13 @@
   :type 'integer
   :group 'slothbar-volume)
 
+(defcustom slothbar-volume-muted-p-function nil
+  "Function called with a channel name to query mute state.
+When nil, amixer is detected automatically and other backends use the
+module's last toggled state."
+  :type '(choice (const :tag "Automatic" nil) function)
+  :group 'slothbar-volume)
+
 (defcustom slothbar-volume-color-zones '(20 50 80 nil nil)
   "Volume percentages indicating progress color changes.
 See `slothbar-color-zone'"
@@ -69,7 +76,10 @@ See `slothbar-color-zone'"
   :group 'slothbar-volume)
 
 (cl-defstruct (slothbar-volume
-               (:include slothbar-module (name "volume") (icon '((33 . ?) (67 . ?) (110 . ?)))
+               (:include slothbar-module
+                         (name "volume")
+                         (icon '((-1 . ?) (33 . ?)
+                                 (67 . ?) (110 . ?)))
                          (format "^8^f2^[^f1%i^]%p")
                          (format-fn #'slothbar-volume-format-format))
                (:constructor slothbar-volume-create)
@@ -78,16 +88,22 @@ See `slothbar-color-zone'"
            :documentation "Channel name corresponding to `volume-channels'. When nil, it will be
 `volume-default-channel'.")
   (last-status 0 :type 'number
-               :documentation "Last successfully read volume percentage."))
+               :documentation "Last successfully read volume percentage.")
+  (last-nonzero 50 :type 'number
+                :documentation "Last non-zero volume percentage.")
+  (muted nil :type 'boolean
+         :documentation "Non-nil when the module last muted the channel."))
 
 (defun slothbar-volume-current-progress (pct)
   "Build a progress bar corresponding to the current PCT."
   (slothbar-color-progress-bar
-   pct slothbar-volume-progress-increment slothbar-volume-color-zones))
+   (max 0 (min 100 pct))
+   slothbar-volume-progress-increment slothbar-volume-color-zones))
 
-(defun slothbar-volume--format-fn-spec (pct)
-  "Build the `format-spec' spec used by the format-fn given PCT."
-  `((?p . ,(slothbar-volume-current-progress pct))))
+(defun slothbar-volume--format-fn-spec (status)
+  "Build the `format-spec' spec used by the format-fn given STATUS."
+  `((?p . ,(slothbar-volume-current-progress
+            (or (plist-get status :percent) 0)))))
 
 (defun slothbar-volume-format-format (m)
   "This is the default format-fn that is applied to module M's format."
@@ -95,32 +111,99 @@ See `slothbar-color-zone'"
     (format-spec (slothbar-module-format m)
 		 (slothbar-volume--format-fn-spec (slothbar-volume--get-status m)) t)))
 
+(defun slothbar-volume--amixer-muted-p (channel)
+  "Return non-nil when CHANNEL is muted according to amixer."
+  (string-match-p "\\[off\\]"
+                  (or (volume-amixer-call "get" channel) "")))
+
+(defun slothbar-volume--muted-p (m channel)
+  "Return non-nil when M's CHANNEL is muted."
+  (cond
+   ((slothbar-volume--amixer-backend-p)
+    (slothbar-volume--amixer-muted-p channel))
+   (slothbar-volume-muted-p-function
+    (funcall slothbar-volume-muted-p-function channel))
+   (t (slothbar-volume-muted m))))
+
 (defun slothbar-volume--get-status (m)
-  "Return volume status for the given module M.
-If the system volume backend fails, retain M's last successful reading."
+  "Return M's volume status plist.
+The result has :percent and :muted entries.  On backend failure, retain
+M's last successful percentage and mute state."
   (condition-case err
-      (let* ((channel (slothbar-volume-channel m))
-             (volume-amixer-current-channel
-              (or channel (volume-default-channel)))
-             (status (volume-get)))
-        (setf (slothbar-volume-last-status m)
-              (or status 0))
-        (slothbar-volume-last-status m))
+      (let* ((channel (or (slothbar-volume-channel m)
+                          (volume-default-channel)))
+             (volume-amixer-current-channel channel)
+             (status (volume-get))
+             (percent (or status 0))
+             (muted (slothbar-volume--muted-p m channel)))
+        (setf (slothbar-volume-last-status m) percent
+              (slothbar-volume-muted m) muted)
+        (list :percent percent :muted muted))
     (error
      (slothbar--log-debug* "volume backend error: %S" err)
-     (slothbar-volume-last-status m))))
+     (list :percent (slothbar-volume-last-status m)
+           :muted (slothbar-volume-muted m)))))
 
-(defun slothbar-volume--format-spec (m pct)
-  "Build M's `format-spec' spec used to generate module text given PCT."
-  `((?i . ,(string (slothbar-color-choose-icon pct (slothbar-module-icon m))))))
+(defun slothbar-volume--format-spec (m status)
+  "Build M's `format-spec' spec from STATUS."
+  (let* ((pct (or (plist-get status :percent) 0))
+         (muted (plist-get status :muted))
+         (icons (slothbar-module-icon m))
+         (icon (or (and muted (cdr (assoc -1 icons)))
+                   (slothbar-color-choose-icon pct icons))))
+    `((?i . ,(string icon)))))
+
+(defun slothbar-volume--amixer-backend-p ()
+  "Return non-nil when the configured volume backend is amixer."
+  (eq (and (boundp 'volume-backend) (symbol-value 'volume-backend))
+      'volume-amixer-backend))
+
+(defun slothbar-volume--icon-region (m)
+  "Return the horizontal extent of M's leading icon as (LEFT . RIGHT)."
+  (when-let* ((layout (slothbar-module-text-layout m))
+              (pos (cl-find-if #'fontsloth-layout-glyph-position-p layout)))
+    (let ((left (round (fontsloth-layout-glyph-position-x pos)))
+          (width (round (fontsloth-layout-glyph-position-width pos))))
+      (when (> width 0)
+        (cons left (+ left width))))))
+
+(defun slothbar-volume--toggle-mute (m)
+  "Toggle mute for M's current volume channel."
+  (let* ((channel (or (slothbar-volume-channel m)
+                      (volume-default-channel)))
+         (amixer (slothbar-volume--amixer-backend-p)))
+    (condition-case err
+        (progn
+          (if amixer
+              (progn
+                (volume-amixer-call "set" channel "toggle")
+                (setf (slothbar-volume-muted m)
+                      (slothbar-volume--amixer-muted-p channel)))
+            (if (slothbar-volume-muted m)
+                (progn
+                  (volume-set (or (slothbar-volume-last-nonzero m) 50))
+                  (setf (slothbar-volume-muted m) nil))
+              (setf (slothbar-volume-last-nonzero m)
+                    (or (plist-get (slothbar-volume--get-status m) :percent)
+                        50)
+                    (slothbar-volume-muted m) t)
+              (volume-set 0)))
+          (slothbar-module-update-status m)
+          (slothbar-module--refresh-all-by-name "volume")
+          t)
+      (error
+       (slothbar--log-debug* "volume mute toggle failed: %S" err)
+       nil))))
 
 (cl-defmethod slothbar-module-update-status ((m slothbar-volume))
   "Query the volume backend and check whether to update M's text."
   (let* ((default-directory (f-full "~"))
-	 (pct (slothbar-volume--get-status m))
-         (status (slothbar-volume--format-spec m pct))
+         (result (slothbar-volume--get-status m))
+         (pct (or (plist-get result :percent) 0))
+         (status (slothbar-volume--format-spec m result))
          (txt (number-to-string pct)))
-    (unless (equal txt (slothbar-volume-text m))
+    (unless (and (equal txt (slothbar-module-text m))
+                 (equal status (slothbar-module-format-spec m)))
       (setf (slothbar-module-format-spec m) status
             (slothbar-module-text m) txt
             (slothbar-module-needs-refresh? m) t))))
@@ -134,6 +217,13 @@ If the system volume backend fails, retain M's last successful reading."
   (advice-add 'volume-update :after #'slothbar-volume--refresh-advice)
   (advice-add 'volume-set :after #'slothbar-volume--refresh-advice)
   (slothbar-module-update-status m))
+
+(cl-defmethod slothbar-module-click ((m slothbar-volume) x _y button)
+  "Toggle mute when BUTTON is :left at X on M's leading icon."
+  (when (eq button :left)
+    (when-let* ((region (slothbar-volume--icon-region m)))
+      (when (and (>= x (car region)) (< x (cdr region)))
+        (slothbar-volume--toggle-mute m)))))
 
 (cl-defmethod slothbar-module-exit :after ((_ slothbar-volume))
   "Tear down module M."
