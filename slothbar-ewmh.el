@@ -89,8 +89,31 @@ Only when OPER eq \\='set and WHERE is nil."
              do (slothbar-backend-xcb--ensure-event-mask
                  slothbar--backend client xcb:EventMask:PropertyChange))))
 
-(add-variable-watcher 'slothbar-ewmh--client-list
-                      #'slothbar-ewmh--watch-client-list)
+(defconst slothbar-ewmh--watched-variables
+  '(slothbar-ewmh--num-desktops
+    slothbar-ewmh--desktop-names
+    slothbar-ewmh--current-desktop
+    slothbar-ewmh--client-desktop-map
+    slothbar-ewmh--active-window
+    slothbar-ewmh--urgent-desktops)
+  "EWMH tracking variables watched while `slothbar-ewmh-mode' is active.")
+
+(defun slothbar-ewmh--install-watchers ()
+  "Install EWMH variable watchers for the active mode lifetime."
+  (remove-variable-watcher 'slothbar-ewmh--client-list
+                           #'slothbar-ewmh--watch-client-list)
+  (add-variable-watcher 'slothbar-ewmh--client-list
+                        #'slothbar-ewmh--watch-client-list)
+  (dolist (variable slothbar-ewmh--watched-variables)
+    (remove-variable-watcher variable #'slothbar-ewmh--watch-all)
+    (add-variable-watcher variable #'slothbar-ewmh--watch-all)))
+
+(defun slothbar-ewmh--remove-watchers ()
+  "Remove all EWMH variable watchers."
+  (remove-variable-watcher 'slothbar-ewmh--client-list
+                           #'slothbar-ewmh--watch-client-list)
+  (dolist (variable slothbar-ewmh--watched-variables)
+    (remove-variable-watcher variable #'slothbar-ewmh--watch-all)))
 
 (defvar slothbar-ewmh--on-change-hook nil
   "An hook to run whenever an ewmh tracking variable changes.
@@ -111,13 +134,6 @@ WHERE the context of the operation"
      (lambda ()
        (run-hook-with-args 'slothbar-ewmh--on-change-hook sym nval)))))
 
-(cl-loop for var in '(slothbar-ewmh--num-desktops
-                      slothbar-ewmh--desktop-names
-                      slothbar-ewmh--current-desktop
-                      slothbar-ewmh--client-desktop-map
-                      slothbar-ewmh--active-window
-                      slothbar-ewmh--urgent-desktops)
-         do (add-variable-watcher var #'slothbar-ewmh--watch-all))
 
 (defsubst slothbar-ewmh--supported-p (prop)
   "Non-nil if PROP is supported by the window manager."
@@ -297,6 +313,7 @@ DATA is the marshalled event data"
                (y-or-n-p (format "WM %s may not support ewmh, try anyway? "
                                  (getenv "DESKTOP_SESSION")))))
       (slothbar-ewmh-mode -1)
+    (slothbar-ewmh--install-watchers)
     (setq slothbar-ewmh--supported
           (slothbar-ewmh--get-root-win-prop 'xcb:ewmh:get-_NET_SUPPORTED)
 
@@ -329,6 +346,7 @@ DATA is the marshalled event data"
 
 (cl-defun slothbar-ewmh--exit ()
   "Exit the global mode `slothbar-ewmh-mode'."
+  (slothbar-ewmh--remove-watchers)
   (unless (and slothbar--backend
                (slothbar-backend-supports-p slothbar--backend 'ewmh))
     (cl-return-from slothbar-ewmh--exit nil))
