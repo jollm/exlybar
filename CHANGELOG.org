@@ -111,6 +111,22 @@ internal and configuration APIs may still change between releases.
 
 - Add fallback-path resolution and primary/fallback chain unit coverage.
 
+** Interactive hover brightening
+
+*** Added
+
+- Brighten interactive module regions under the pointer with `^B`/`^b`:
+  the whole date module, the volume icon and progress bar, and the
+  backlight progress bar.
+- Track hover state per module and refresh only when the active extent
+  changes.
+- Expand volume `%i`/`%p` before layout color parsing so hover codes are
+  interpreted rather than displayed literally.
+
+*** Tests
+
+- Add hover-format coverage for date, volume, and backlight modules.
+
 ** Watcher and package hygiene
 
 *** Changed
