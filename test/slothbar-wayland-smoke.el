@@ -1008,6 +1008,19 @@
   (slothbar-wayland-check
    "core start initialized the module"
    (cl-some #'slothbar-module-initialized slothbar--modules))
+  (let* ((bar (car slothbar--bars))
+         (surface (slothbar-surface bar)))
+    (slothbar-hide)
+    (slothbar-wayland-check "hide/show hid the bar"
+                            (not (slothbar-visible bar)))
+    (slothbar-hide-show)
+    (slothbar-wayland-check "hide/show re-visible the bar"
+                            (slothbar-visible bar))
+    (slothbar-wayland-check "hide/show preserves the Wayland surface"
+                            (eq surface (slothbar-surface bar)))
+    (slothbar-wayland-check "hide/show clears the hidden state"
+                            (not (slothbar-backend-wayland-surface-hidden
+                                  surface))))
   (sit-for 0.3)
   (slothbar-exit)
   (slothbar-wayland-check "core exit disabled slothbar"

@@ -145,7 +145,11 @@
 (declare-function elwl-xdg-popup-destroy "elwl" (&rest args))
 (declare-function elwl-xdg-popup-done-p "elwl" (&rest args))
 (declare-function elwl-xdg-shell-bind "elwl" (&rest args))
+(declare-function elwl-layer-surface-for-surface "elwl" (surface))
+(declare-function elwl-layer-surface-request-configure "elwl" (layer-surface))
 (declare-function elwl-surface-attach "elwl" (&rest args))
+(declare-function elwl-surface-unmap "elwl" (surface))
+(declare-function elwl-layer-surface-ack-latest "elwl" (layer-surface serial))
 (declare-function elwl-surface-commit "elwl" (&rest args))
 (declare-function elwl-surface-destroy "elwl" (&rest args))
 (declare-function elwl-surface-present "elwl" (&rest args))
@@ -169,6 +173,17 @@
 (require 'slothbar-log)
 (require 'slothbar-module)
 (require 'slothbar-popup)
+
+(defcustom slothbar-wayland-hide-style 'offset
+  "How the Wayland backend hides a bar.
+`offset' keeps the layer surface mapped and moves it off its output by
+its own height plus margins, releasing the exclusive zone.  Hiding and
+showing are then plain state commits, which works on compositors that do
+not restore a layer surface reliably after an unmap commit.
+`unmap' detaches the surface buffer and remaps on show, reapplying the
+layer state and waiting for the compositor's configure first."
+  :type '(choice (const offset) (const unmap))
+  :group 'slothbar)
 
 (cl-defstruct
     (slothbar-backend-wayland
@@ -212,6 +227,7 @@
   (configured-serial nil)
   (rendered nil)
   (presented nil)
+  (hidden nil)
   (pending nil)
   pool
   buffers
@@ -1039,33 +1055,56 @@ VISIBLE non-nil reserves the bar's exclusive zone."
      layer (if visible (slothbar-backend-wayland--exclusive-zone surface) 0))
     layer))
 
+(defun slothbar-backend-wayland--offset-margin (surface)
+  "Return top, right, bottom and left margins that move SURFACE off output.
+Used by `slothbar-wayland-hide-style' `offset'."
+  (let ((offset (- (+ (slothbar-backend-wayland-surface-logical-height surface)
+                      slothbar-margin-y
+                      1))))
+    (if slothbar-is-bottom
+        (list 0 0 offset 0)
+      (list offset 0 0 0))))
+
 (defun slothbar-backend-wayland--on-configure (surface arguments)
   "Handle a layer-surface configure for SURFACE with ARGUMENTS."
-  (let* ((bar (slothbar-backend-wayland-surface-bar surface))
-         (serial (alist-get 'serial arguments))
-         (width (alist-get 'width arguments))
-         (height (alist-get 'height arguments))
-         (initial (null (slothbar-backend-wayland-surface-configured-serial surface)))
-         (new-width (if (and (integerp width) (> width 0))
-                        width
-                      (slothbar-backend-wayland-surface-logical-width surface))))
-    (elwl-layer-surface-ack-configure
-     (slothbar-backend-wayland-surface-layer-surface surface) serial)
-    (setf (slothbar-backend-wayland-surface-configured-serial surface) serial)
-    (when (and height (> height 0)
-               (/= height (slothbar-backend-wayland-surface-logical-height surface)))
-      (slothbar--log-debug*
-       "wayland configure height %s differs from slothbar-height %s"
-       height (slothbar-backend-wayland-surface-logical-height surface)))
-    (when (or initial
-              (/= new-width (slothbar-backend-wayland-surface-logical-width surface)))
-      (setf (slothbar-backend-wayland-surface-logical-width surface) new-width)
-      (when bar
-        (setf (slothbar-pixel-width bar) new-width))
-      (when (eq bar slothbar--bar)
-        (setq slothbar-width new-width))
-      (slothbar-backend-wayland--rebuild-frame surface)
-      (unless initial
+  ;; A configure the compositor sent before the unmap commit is invalid:
+  ;; acknowledging one is a protocol error.  Remapping waits for the
+  ;; configure that the remap commit requests.
+  (unless (slothbar-backend-wayland-surface-hidden surface)
+    (let* ((bar (slothbar-backend-wayland-surface-bar surface))
+           (serial (alist-get 'serial arguments))
+           (width (alist-get 'width arguments))
+           (height (alist-get 'height arguments))
+           (first (null (slothbar-backend-wayland-surface-configured-serial surface)))
+           (remap (and (not first)
+                       (not (slothbar-backend-wayland-surface-presented surface))))
+           (initial (or first remap))
+           (new-width (if (and (integerp width) (> width 0))
+                          width
+                        (slothbar-backend-wayland-surface-logical-width surface))))
+      (elwl-layer-surface-ack-latest
+       (slothbar-backend-wayland-surface-layer-surface surface) serial)
+      (setf (slothbar-backend-wayland-surface-configured-serial surface) serial)
+      (when (and height (> height 0)
+                 (/= height (slothbar-backend-wayland-surface-logical-height surface)))
+        (slothbar--log-debug*
+         "wayland configure height %s differs from slothbar-height %s"
+         height (slothbar-backend-wayland-surface-logical-height surface)))
+      (when (or initial
+                (/= new-width (slothbar-backend-wayland-surface-logical-width surface)))
+        (setf (slothbar-backend-wayland-surface-logical-width surface) new-width)
+        (when bar
+          (setf (slothbar-pixel-width bar) new-width))
+        (when (eq bar slothbar--bar)
+          (setq slothbar-width new-width))
+        (slothbar-backend-wayland--rebuild-frame surface)
+        (unless initial
+          (run-at-time 0 nil
+                       (lambda () (slothbar-refresh-modules nil bar)))))
+      ;; The configure that answers a remap commit has to put the frame back
+      ;; on the surface; the first configure is presented by the refresh that
+      ;; follows bar creation.
+      (when (and remap bar)
         (run-at-time 0 nil
                      (lambda () (slothbar-refresh-modules nil bar)))))))
 
@@ -1339,26 +1378,38 @@ VISIBLE non-nil reserves the bar's exclusive zone."
         (setf (slothbar-backend-wayland-surface-logical-width surface) width
               (slothbar-backend-wayland-surface-logical-height surface) height)
         (slothbar-backend-wayland--rebuild-frame surface)))
-    (slothbar-backend-wayland--apply-layer-state surface t)
-    (if (and (slothbar-backend-wayland-surface-rendered surface)
-             (slothbar-backend-wayland-surface-frame surface))
-        (slothbar-backend-wayland--present-frame
-         surface (slothbar-backend-wayland-surface-frame surface))
-      (elwl-surface-commit
-       (slothbar-backend-wayland-surface-surface surface)))))
+    (let ((was-hidden (slothbar-backend-wayland-surface-hidden surface)))
+      (setf (slothbar-backend-wayland-surface-hidden surface) nil)
+      (slothbar-backend-wayland--apply-layer-state surface t)
+      (if (and was-hidden (eq slothbar-wayland-hide-style 'unmap))
+          ;; The unmap commit made the compositor reset the layer state, so
+          ;; ask for a fresh configure; the frame is presented from the
+          ;; configure listener, after its acknowledgement is sent.
+          (elwl-layer-surface-request-configure
+           (slothbar-backend-wayland-surface-layer-surface surface))
+        (if (and (slothbar-backend-wayland-surface-rendered surface)
+                 (slothbar-backend-wayland-surface-frame surface))
+            (slothbar-backend-wayland--present-frame
+             surface (slothbar-backend-wayland-surface-frame surface))
+          (elwl-surface-commit
+           (slothbar-backend-wayland-surface-surface surface)))))))
 
 (cl-defmethod slothbar-backend-hide
     ((_backend slothbar-backend-wayland) (bar slothbar))
-  "Hide BAR and release its exclusive zone."
+  "Hide BAR and release its exclusive zone.
+See `slothbar-wayland-hide-style' for how the surface is taken off screen."
   (when-let* ((surface (slothbar-surface bar)))
     (setf (slothbar-backend-wayland-surface-pending surface) nil
-          (slothbar-backend-wayland-surface-presented surface) nil)
-    (elwl-layer-surface-set-exclusive-zone
-     (slothbar-backend-wayland-surface-layer-surface surface) 0)
-    (elwl-surface-attach
-     (slothbar-backend-wayland-surface-surface surface) nil)
-    (elwl-surface-commit
-     (slothbar-backend-wayland-surface-surface surface))))
+          (slothbar-backend-wayland-surface-presented surface) nil
+          (slothbar-backend-wayland-surface-hidden surface) t)
+    (let ((layer (slothbar-backend-wayland-surface-layer-surface surface))
+          (wl-surface (slothbar-backend-wayland-surface-surface surface)))
+      (elwl-layer-surface-set-exclusive-zone layer 0)
+      (if (eq slothbar-wayland-hide-style 'unmap)
+          (elwl-surface-unmap wl-surface)
+        (apply #'elwl-layer-surface-set-margin layer
+               (slothbar-backend-wayland--offset-margin surface))
+        (elwl-surface-commit wl-surface)))))
 
 (defun slothbar-backend-wayland--module-surface (module)
   "Return the Wayland surface state owning MODULE."
