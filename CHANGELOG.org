@@ -21,6 +21,17 @@ internal and configuration APIs may still change between releases.
 - Add Wayland smoke coverage for hide/show visibility, surface identity, and
   hidden-state cleanup.
 
+** Mayan calendar XCB popup fix
+
+*** Fixed
+
+- Split XCB popup `PutImage` uploads into row bands sized to xelb's maximum
+  request length.  The taller Mayan calendar popup could produce a single
+  oversized request, causing reply/sync timeouts and a blank popup while
+  smaller Gregorian and Coptic popups remained below the limit.
+- Add an Xvfb regression using a large popup frame that requires multiple
+  `PutImage` requests.
+
 ** XCB resource lifecycle
 
 *** Fixed
