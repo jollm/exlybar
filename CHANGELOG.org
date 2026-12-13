@@ -21,6 +21,23 @@ internal and configuration APIs may still change between releases.
 - Add Wayland smoke coverage for hide/show visibility, surface identity, and
   hidden-state cleanup.
 
+** XCB resource lifecycle
+
+*** Fixed
+
+- Cache XRender formats once per XCB connection instead of querying them on
+  every draw, glyph-set creation, and pen creation.
+- Reuse a destination picture per module pixmap and cache pen pictures by RGBA
+  color, instead of allocating new pictures on every module redraw.
+- Free cached pictures and pens when modules are resized or removed, and clear
+  the format cache when the XCB backend closes.  This substantially reduces
+  XID consumption and avoids unnecessary synchronous Render round trips.
+
+*** Tests
+
+- Add an Xvfb regression check that repeated redraws of an unchanged module do
+  not allocate new XIDs.
+
 * 0.34.0 - 2026-12-08
 
 ** Date module and calendar views
