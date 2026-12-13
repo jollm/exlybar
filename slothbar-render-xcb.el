@@ -55,6 +55,23 @@
 (require 'slothbar-color)
 (require 'slothbar-log)
 
+(defvar slothbar-render--format-cache (make-hash-table :test 'eq)
+  "Cached XRender formats keyed by connection.")
+
+(defun slothbar-render-clear-format-cache (connection)
+  "Forget cached XRender formats for CONNECTION."
+  (remhash connection slothbar-render--format-cache))
+
+(defun slothbar-render--formats (c)
+  "Return C's XRender formats, querying only once per connection."
+  (or (gethash c slothbar-render--format-cache)
+      (puthash c (xcb:renderutil:query-formats c)
+               slothbar-render--format-cache)))
+
+(defun slothbar-render--format (c standard)
+  "Return STANDARD's XRender picture format on C."
+  (xcb:renderutil:find-standard (slothbar-render--formats c) standard))
+
 (defconst slothbar-render--glyph-padding 1
   "Padding stored around XRender glyphs.
 The same value must be used as the glyph origin offset when compositing.")
@@ -128,9 +145,8 @@ Return nil when COLOR is nil."
 C the connection
 COLOR the pen color, a `slothbar-color-rgb'"
   (let* ((color (slothbar-render-color->xcb color))
-         (fmts (xcb:renderutil:query-formats c))
-         (fmt (xcb:renderutil:find-standard
-               fmts xcb:renderutil:PICT_STANDARD:ARGB_32))
+         (fmt (slothbar-render--format
+               c xcb:renderutil:PICT_STANDARD:ARGB_32))
          (pmap (xcb:generate-id c)))
     (slothbar-render-create-pixmap c pmap 1 1 32)
     (let ((picture (xcb:generate-id c)))
@@ -169,29 +185,32 @@ xcb-renderutil."
       ,(ash (logand #x00ff0000 char-code) -16)
       ,(ash (logand #xff000000 char-code) -24) 0 0 0 0))
 
-(defun slothbar-render-draw-text (c pmap gs glyph-positions color)
-  "Draw text into a pixmap.
-C connection
-PMAP the pixmap
-GS the glyphset
-GLYPH-POSITIONS the list of glyph positions
-TEXT the text to draw
-COLOR color of text, a `slothbar-color-rgb'"
-  (pcase-let* ((fmts (xcb:renderutil:query-formats c))
-               (fmt (xcb:renderutil:find-standard
-                     fmts xcb:renderutil:PICT_STANDARD:RGB_24))
-               (pic (xcb:generate-id c))
-               (pen (slothbar-render--create-pen c color)))
+(defun slothbar-render-create-picture (c pmap)
+  "Create and return an RGB24 XRender picture for PMAP on C."
+  (let ((picture (xcb:generate-id c)))
     (xcb:+request c
         (make-instance
          'xcb:render:CreatePicture
-         :pid pic
+         :pid picture
          :drawable pmap
-         :format fmt
+         :format (slothbar-render--format
+                  c xcb:renderutil:PICT_STANDARD:RGB_24)
          :value-mask (logior xcb:render:CP:PolyMode
                              xcb:render:CP:PolyEdge)
          :polymode xcb:render:PolyMode:Imprecise
          :polyedge xcb:render:PolyEdge:Smooth))
+    picture))
+
+(defun slothbar-render-draw-text
+    (c pmap gs glyph-positions color &optional picture pen)
+  "Draw text into PMAP on C.
+GS is the glyphset, GLYPH-POSITIONS the glyph positions, and COLOR the
+text color.  PICTURE and PEN may be cached resources.  When omitted they
+are created and freed for this call."
+  (let* ((own-picture (null picture))
+         (own-pen (null pen))
+         (pic (or picture (slothbar-render-create-picture c pmap)))
+         (pen (or pen (slothbar-render--create-pen c color))))
     (dolist (pos glyph-positions)
       (pcase-let* (((cl-struct fontsloth-layout-glyph-position
                                key (parent char-code) x) pos)
@@ -214,19 +233,20 @@ COLOR color of text, a `slothbar-color-rgb'"
         ;; (message "trying to compositeglyph32 %s"
         ;;          )
         ))
-    (xcb:+request c
-        (make-instance 'xcb:render:FreePicture
-                       :picture pen))
-    (xcb:+request c
-        (make-instance 'xcb:render:FreePicture
-                       :picture pic))))
+    (when own-pen
+      (xcb:+request c
+          (make-instance 'xcb:render:FreePicture
+                         :picture pen)))
+    (when own-picture
+      (xcb:+request c
+          (make-instance 'xcb:render:FreePicture
+                         :picture pic)))))
 
 (defun slothbar-render-create-glyphset (c)
   "Create a glyphset and return its id.
 C the xcb connection"
-(let* ((fmts (xcb:renderutil:query-formats c))
-       (fmt-a8 (xcb:renderutil:find-standard
-                fmts xcb:renderutil:PICT_STANDARD:A_8))
+(let* ((fmt-a8 (slothbar-render--format
+               c xcb:renderutil:PICT_STANDARD:A_8))
        (gs (xcb:generate-id c)))
   (xcb:+request c
       (make-instance 'xcb:render:CreateGlyphSet

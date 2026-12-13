@@ -129,6 +129,8 @@ has no suitable visual."
      (:copier nil))
   "Pixel resources for one module on the xcb backend."
   pixmap
+  picture
+  pens
   gc
   gs
   cache
@@ -543,6 +545,8 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
       (puthash module
                (slothbar-backend-xcb--module-surface-create
                 :pixmap pixmap
+                :picture (slothbar-render-create-picture connection pixmap)
+                :pens (make-hash-table :test 'equal)
                 :gc gc
                 :gs (slothbar-render-create-glyphset connection)
                 :cache (make-hash-table :test 'equal)
@@ -568,6 +572,17 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
       (setf (slothbar-backend-xcb--module-surface-cache surface)
             (make-hash-table :test 'equal)))))
 
+(defun slothbar-backend-xcb--module-surface-free-pens (connection surface)
+  "Free cached pen pictures for SURFACE on CONNECTION."
+  (let ((pens (slothbar-backend-xcb--module-surface-pens surface)))
+    (when pens
+      (maphash (lambda (_picture pen)
+                 (xcb:+request connection
+                     (make-instance 'xcb:render:FreePicture
+                                    :picture pen)))
+               pens)
+      (clrhash pens))))
+
 (cl-defmethod slothbar-backend-remove-module
     ((backend slothbar-backend-xcb) (module slothbar-module))
   "Release BACKEND's pixel resources for MODULE."
@@ -575,6 +590,13 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
          (surfaces (slothbar-backend-xcb--module-surface-table module))
          (surface (and surfaces (gethash module surfaces))))
     (when surface
+      (slothbar-backend-xcb--module-surface-free-pens connection surface)
+      (when (slothbar-backend-xcb--module-surface-picture surface)
+        (xcb:+request connection
+            (make-instance 'xcb:render:FreePicture
+                           :picture
+                           (slothbar-backend-xcb--module-surface-picture
+                            surface))))
       (when (slothbar-backend-xcb--module-surface-pixmap surface)
         (xcb:+request connection
             (make-instance 'xcb:FreePixmap
@@ -609,6 +631,12 @@ This is done in the xcb BACKEND."
            (slothbar-module-rgb-background-color colors)))
          (gc (slothbar-backend-xcb--module-surface-gc surface)))
     (unless (= width (slothbar-backend-xcb--module-surface-width surface))
+      (when (slothbar-backend-xcb--module-surface-picture surface)
+        (xcb:+request connection
+            (make-instance 'xcb:render:FreePicture
+                           :picture
+                           (slothbar-backend-xcb--module-surface-picture
+                            surface))))
       (let ((pixmap (slothbar-backend-xcb--module-surface-pixmap surface)))
         (when pixmap
           (xcb:+request connection
@@ -617,8 +645,10 @@ This is done in the xcb BACKEND."
           (slothbar-render-create-pixmap connection new-pixmap
                                          width slothbar-height)
           (setf (slothbar-backend-xcb--module-surface-pixmap surface)
-                new-pixmap)
-          (setf (slothbar-backend-xcb--module-surface-width surface)
+                new-pixmap
+                (slothbar-backend-xcb--module-surface-picture surface)
+                (slothbar-render-create-picture connection new-pixmap)
+                (slothbar-backend-xcb--module-surface-width surface)
                 width))))
     (xcb:+request-checked+request-check connection
         (make-instance 'xcb:ChangeGC
@@ -661,13 +691,27 @@ This is done in the xcb BACKEND."
   (let ((pixmap (slothbar-backend-xcb--module-surface-pixmap surface))
         (gs (slothbar-backend-xcb--module-surface-gs surface)))
     (when (and pixmap gs)
-      (dolist (op (slothbar-text-draw-ops
-                   (slothbar-module-text-layout module)))
-        (slothbar-render-draw-text
-         (slothbar-backend-xcb-connection backend)
-         pixmap gs
-         (slothbar-draw-op-glyph-positions op)
-         (slothbar-draw-op-color op))))))
+      (let* ((connection (slothbar-backend-xcb-connection backend))
+             (picture (slothbar-backend-xcb--module-surface-picture surface))
+             (pens (slothbar-backend-xcb--module-surface-pens surface)))
+        (dolist (op (slothbar-text-draw-ops
+                     (slothbar-module-text-layout module)))
+          (let* ((color (slothbar-draw-op-color op))
+                 (key (and color
+                           (list (slothbar-color-rgb-red color)
+                                 (slothbar-color-rgb-green color)
+                                 (slothbar-color-rgb-blue color)
+                                 (slothbar-color-rgb-alpha color))))
+                 (pen (or (and key (gethash key pens))
+                          (and key
+                               (puthash key
+                                        (slothbar-render--create-pen
+                                         connection color)
+                                        pens)))))
+            (slothbar-render-draw-text
+             connection pixmap gs
+             (slothbar-draw-op-glyph-positions op)
+             color picture pen)))))))
 
 ;;; Popups
 
@@ -1358,6 +1402,7 @@ DATA is the X Expose event."
   "Tear down BACKEND's connection."
   (let ((connection (slothbar-backend-xcb-connection backend)))
     (when connection
+      (slothbar-render-clear-format-cache connection)
       (xcb:disconnect connection)
       (setf (slothbar-backend-xcb-connection backend) nil)))
   nil)

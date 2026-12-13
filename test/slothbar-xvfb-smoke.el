@@ -192,6 +192,13 @@ Return VALUE."
                                (gethash module
                                         (slothbar-backend-xcb-module-surfaces
                                          backend)))
+        (let* ((connection (slothbar-xcb-connection))
+               (before (slot-value connection 'xid)))
+          (dotimes (_ 5)
+            (slothbar-backend-draw-module backend module))
+          (slothbar-smoke--check
+           "unchanged module redraws allocate no new XIDs"
+           (= before (slot-value connection 'xid))))
         (slothbar-module-exit module)
         (slothbar-smoke--check "workspaces module exit removed its surface"
                                (null (gethash
