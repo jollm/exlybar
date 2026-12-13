@@ -148,7 +148,23 @@ Return VALUE."
                                          (= 255 (aref data 2))))))
           (slothbar-popup-destroy popup)
           (slothbar-smoke--check "X popup destroyed"
-                                 (slothbar-popup-done-p popup)))
+                                 (slothbar-popup-done-p popup))
+          (let ((large (slothbar-popup-create bar 1000 20 320 640)))
+            (if (not large)
+                (slothbar-smoke--check "large X popup created" nil)
+              (let ((frame (make-string (* 320 640 4) 0)))
+                (dotimes (i (* 320 640))
+                  (aset frame (* i 4) 255)
+                  (aset frame (1+ (* i 4)) 0)
+                  (aset frame (+ (* i 4) 2) 0)
+                  (aset frame (+ (* i 4) 3) 255))
+                (slothbar-popup-present large frame)
+                (slothbar-smoke--check
+                 "large popup presentation completes across requests" t)
+                (slothbar-popup-destroy large)
+                (slothbar-smoke--check
+                 "large X popup destroyed"
+                 (slothbar-popup-done-p large))))))
         (slothbar-smoke--check "X backend advertises ewmh"
                                (slothbar-backend-supports-p backend 'ewmh))
         (slothbar-smoke--check "X backend advertises randr"

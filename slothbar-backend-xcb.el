@@ -930,6 +930,33 @@ OPACITY defaults to 1.0."
              (aset out (+ dst 3) 0))
     out))
 
+(defun slothbar-backend-xcb--put-image-chunks
+    (connection pixmap gc width height depth data)
+  "Upload DATA to PIXMAP on CONNECTION in request-sized row bands.
+GC is the graphics context, WIDTH/HEIGHT/DEPTH describe the image, and
+DATA is row-major ZPixmap bytes.  Splitting avoids exceeding the X
+server's maximum request length, which is especially easy for tall
+calendar popups."
+  (let* ((max-request (max 256 (xcb:get-maximum-request-length connection)))
+         (row-bytes (* width 4))
+         (rows (max 1 (/ (- max-request 128) row-bytes))))
+    (cl-loop for y from 0 below height by rows
+             for chunk = (min rows (- height y))
+             for start = (* y row-bytes)
+             for end = (* (+ y chunk) row-bytes)
+             do (xcb:+request connection
+                    (make-instance 'xcb:PutImage
+                                   :format xcb:ImageFormat:ZPixmap
+                                   :drawable pixmap
+                                   :gc gc
+                                   :width width
+                                   :height chunk
+                                   :dst-x 0
+                                   :dst-y y
+                                   :left-pad 0
+                                   :depth depth
+                                   :data (substring data start end))))))
+
 (cl-defmethod slothbar-backend-present-popup
     ((backend slothbar-backend-xcb) (popup slothbar-backend-xcb-popup) frame)
   "Present RGBA FRAME in POPUP on BACKEND."
@@ -946,18 +973,8 @@ OPACITY defaults to 1.0."
                       frame (slothbar-backend-xcb--popup-opacity))
                    (slothbar-backend-xcb--rgba->zpixmap frame))))
       (setf (slothbar-backend-xcb-popup-frame popup) frame)
-      (xcb:+request connection
-          (make-instance 'xcb:PutImage
-                         :format xcb:ImageFormat:ZPixmap
-                         :drawable pixmap
-                         :gc gc
-                         :width width
-                         :height height
-                         :dst-x 0
-                         :dst-y 0
-                         :left-pad 0
-                         :depth depth
-                         :data data))
+      (slothbar-backend-xcb--put-image-chunks
+       connection pixmap gc width height depth data)
       (xcb:+request connection
           (make-instance 'xcb:CopyArea
                          :src-drawable pixmap
