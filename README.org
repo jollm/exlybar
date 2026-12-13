@@ -61,6 +61,13 @@ unsupported and disable themselves.
 Calendar popups are available on both display backends: X11 uses an
 override-redirect popup window and Wayland uses an xdg-popup.
 
+On Wayland, =slothbar-wayland-hide-style= controls how the bar is hidden.
+The default =offset= keeps the layer surface mapped and moves it off the
+output by the bar height plus margins, which is reliable across compositors.
+Set it to =unmap= to use the unmap/remap path, which reapplies full layer state
+and waits for a configure before presenting.  The unmap path works on
+wlroots-based compositors such as sway but is not currently reliable under EWM.
+
 ** Popup appearance
 
 Popup menus and calendar views honor =slothbar-popup-opacity=, a whole-popup

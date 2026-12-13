@@ -4,6 +4,23 @@
 All notable changes to slothbar are recorded here. Slothbar is pre-1.0, so
 internal and configuration APIs may still change between releases.
 
+* 0.34.1 - 2026-12-13
+
+** Wayland hide/show
+
+*** Added
+
+- Add `slothbar-wayland-hide-style`, defaulting to `offset`, with an opt-in
+  `unmap` path for compositors that reliably remap layer surfaces after unmap.
+- Reapply full layer state and wait for the compositor configure before
+  presenting an unmapped Wayland bar.
+- Ignore stale configure events from surfaces that are no longer the bar's
+  current surface.
+- Retry a pending presentation directly when a buffer is released, covering
+  immediate hide/show transitions.
+- Add Wayland smoke coverage for hide/show visibility, surface identity, and
+  hidden-state cleanup.
+
 * 0.34.0 - 2026-12-08
 
 ** Date module and calendar views
