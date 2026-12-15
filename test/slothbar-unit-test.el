@@ -121,6 +121,36 @@
      (slothbar-bar-layout-normalize
       (list (list :start (list (list :id "a" :stretch nil))))))))
 
+(ert-deftest slothbar-unit-bar-layout-output-policy ()
+  "Layouts require one shared output selector."
+  (let ((group
+         (car (slothbar-bar-layout-normalize
+               (list (list :group-output "A"
+                           :start (list (list :id "a" :width 10)
+                                        (list :id "b" :width 10))))))))
+    (should (equal "A" (slothbar-bar-layout-group-output group))))
+  (let ((group
+         (car (slothbar-bar-layout-normalize
+               (list (list :group-output "A"
+                           :start (list (list :id "a" :output "A" :width 10)
+                                        (list :id "b" :width 10))))))))
+    (should (equal "A" (slothbar-bar-layout-group-output group))))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :id "a" :output "A")
+                             (list :id "b" :output "B"))))))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :group-output "A"
+                :start (list (list :id "a" :output "B"))))))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :id "a" :output :each)
+                             (list :id "b" :output "A"))))))
+  (should-error
+   (slothbar-bar-layout-normalize
+    (list (list :start (list (list :gap-px 4)))))))
+
 (ert-deftest slothbar-unit-bar-layout-weights ()
   "Weighted bars split available space by weight."
   (let* ((group
@@ -445,15 +475,16 @@
                    ("b" "A" 504 500 t))))))))
 
 (ert-deftest slothbar-unit-desired-group-each-output ()
-  "Group bars with :output :each expand per output with gaps."
+  "Group output :each expands per output with gaps."
   (let* ((backend (make-slothbar-unit-output-backend
                    :kind 'test :outputs '("A" "B")))
          (slothbar-bars
           (list
            (list
+            :group-output :each
             :start (list (list :gap-px 10)
-                         (list :id "a" :output :each :weight 1)
-                         (list :id "b" :output :each :weight 1))))))
+                         (list :id "a" :weight 1)
+                         (list :id "b" :weight 1))))))
     (cl-letf (((symbol-function 'slothbar--find-display-geometry)
                (lambda (display)
                  (pcase display

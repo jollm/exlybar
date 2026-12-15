@@ -172,7 +172,7 @@
   (let (items)
     (cl-loop for (key value) on spec by #'cddr
              do (cond
-                 ((eq key :output) nil)
+                 ((memq key '(:output :group-output)) nil)
                  ((slothbar-bar-layout--group-directive-p key)
                   (let ((directive
                          (slothbar-bar-layout--normalize-directive key)))
@@ -181,6 +181,36 @@
                             items))))
                  (t (error "Unknown bar group key: %S" key))))
     (nreverse items)))
+
+(defun slothbar-bar-layout--finish-group (output output-specified items)
+  "Return a validated group for OUTPUT and ITEMS.
+OUTPUT-SPECIFIED is non-nil when OUTPUT came from an explicit group
+option.  Every bar in the group must resolve to the same output selector."
+  (let* ((group (slothbar-bar-layout-group-create
+                 :output output :items items))
+         (bars (cl-remove-if-not
+                (lambda (item)
+                  (eq :bar (slothbar-bar-layout-item-kind item)))
+                items)))
+    (unless bars
+      (error "Bar group must contain at least one bar"))
+    (let (selectors)
+      (dolist (item bars)
+        (let* ((config (slothbar-bar-layout-item-config item))
+               (bar-output (plist-get config :output))
+               (bar-output-p (plist-member config :output)))
+          (when (and output-specified bar-output-p
+                     (not (equal bar-output output)))
+            (error "Bar :output %S conflicts with group output %S"
+                   bar-output output))
+          (push (if bar-output-p bar-output output) selectors)
+          (unless (cl-every (lambda (selector)
+                              (equal selector (car selectors)))
+                            selectors)
+            (error "Bars in a group must share one output selector: %S"
+                   (nreverse (copy-sequence selectors))))))
+      (setf (slothbar-bar-layout-group-output group) (car selectors)))
+    group))
 
 (defun slothbar-bar-layout--group-entry-p (entry)
   "Return non-nil when ENTRY is a bar group plist."
@@ -191,29 +221,43 @@
 
 (defun slothbar-bar-layout-normalize-entry (entry)
   "Normalize one `slothbar-bars' ENTRY into a layout group."
-  (let ((output (plist-get entry :output)))
-    (cond
-     ((plist-member entry :group)
-      (when (plist-member entry :modules)
-        (error "A bar entry cannot contain both :group and :modules"))
-      (let ((spec (plist-get entry :group)))
-        (when (and (listp spec) (plist-member spec :output))
-          (setq output (plist-get spec :output)))
-        (slothbar-bar-layout-group-create
-         :output output
-         :items (slothbar-bar-layout--group-items spec))))
-     ((slothbar-bar-layout--group-entry-p entry)
-      (when (plist-member entry :modules)
-        (error "A bar group entry cannot also contain :modules"))
-      (slothbar-bar-layout-group-create
-       :output output
-       :items (slothbar-bar-layout--group-items entry)))
-     ((slothbar-bar-layout--gap-item-p entry)
-      (error "Gap items must appear inside a group directive: %S" entry))
-     (t
-      (slothbar-bar-layout-group-create
-       :output output
-       :items (list (slothbar-bar-layout--bar-item entry nil)))))))
+  (cond
+   ((plist-member entry :group)
+    (when (plist-member entry :modules)
+      (error "A bar entry cannot contain both :group and :modules"))
+    (let* ((spec (plist-get entry :group))
+           (group-output-p
+            (or (and (listp spec) (plist-member spec :group-output))
+                (plist-member entry :group-output)))
+           (output-p (or group-output-p
+                         (and (listp spec) (plist-member spec :output))
+                         (plist-member entry :output)))
+           (output (cond
+                    (group-output-p
+                     (or (and (listp spec) (plist-get spec :group-output))
+                         (plist-get entry :group-output)))
+                    ((and (listp spec) (plist-member spec :output))
+                     (plist-get spec :output))
+                    (t (plist-get entry :output)))))
+      (slothbar-bar-layout--finish-group
+       output output-p (slothbar-bar-layout--group-items spec))))
+   ((slothbar-bar-layout--group-entry-p entry)
+    (when (plist-member entry :modules)
+      (error "A bar group entry cannot also contain :modules"))
+    (let* ((group-output-p (plist-member entry :group-output))
+           (output-p (or group-output-p (plist-member entry :output)))
+           (output (if group-output-p
+                       (plist-get entry :group-output)
+                     (plist-get entry :output))))
+      (slothbar-bar-layout--finish-group
+       output output-p (slothbar-bar-layout--group-items entry))))
+   ((slothbar-bar-layout--gap-item-p entry)
+    (error "Gap items must appear inside a group directive: %S" entry))
+   (t
+    (slothbar-bar-layout--finish-group
+     (plist-get entry :output)
+     (plist-member entry :output)
+     (list (slothbar-bar-layout--bar-item entry nil))))))
 
 (defun slothbar-bar-layout-normalize (entries)
   "Normalize `slothbar-bars'-style ENTRIES into layout groups.

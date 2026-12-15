@@ -894,13 +894,6 @@ bar-group layout."
 (defvar slothbar--reconcile-pending nil
   "Non-nil when another reconciliation is needed.")
 
-(defun slothbar--bar-layout-item-output (item group)
-  "Return ITEM's output selector, falling back to GROUP's output."
-  (let ((config (slothbar-bar-layout-item-config item)))
-    (if (plist-member config :output)
-        (plist-get config :output)
-      (slothbar-bar-layout-group-output group))))
-
 (defun slothbar--desired-bar-specs (backend)
   "Return desired bar specs for BACKEND from `slothbar-bars'."
   (let* ((outputs (slothbar-backend-output-names backend))
@@ -922,64 +915,39 @@ bar-group layout."
                  (eq :bar (slothbar-bar-layout-item-kind item)))
                items))
              (flat (and (= 1 (length items))
-                        (= 1 (length bar-items))
                         (null (slothbar-bar-layout-item-directive
                                (car bar-items))))))
         (if flat
             (let* ((item (car bar-items))
                    (config (slothbar-bar-layout-item-config item))
-                   (index (gethash item index-table))
-                   (group-outputs
-                    (slothbar--bar-layout-outputs
-                     (slothbar--bar-layout-item-output item group)
-                     outputs)))
-              (dolist (output group-outputs)
-                (push (list :config config :index index :output output)
-                      specs)))
-          ;; Expand a group per output, filtering bars to those matching it.
-          (let (candidate-outputs)
-            (dolist (item bar-items)
+                   (index (gethash item index-table)))
               (dolist (output
                        (slothbar--bar-layout-outputs
-                        (slothbar--bar-layout-item-output item group)
-                        outputs))
-                (unless (member output candidate-outputs)
-                  (push output candidate-outputs))))
-            (dolist (output (nreverse candidate-outputs))
-              (let* ((filtered
-                      (cl-remove-if-not
-                       (lambda (item)
-                         (if (eq :bar (slothbar-bar-layout-item-kind item))
-                             (member
-                              output
-                              (slothbar--bar-layout-outputs
-                               (slothbar--bar-layout-item-output item group)
-                               outputs))
-                           t))
-                       items))
-                     (group-for-output
-                      (slothbar-bar-layout-group-create
-                       :output output :items filtered))
-                     (geom (slothbar--find-display-geometry
-                            (or output slothbar-preferred-display)))
-                     (available (or (alist-get 'width geom)
-                                    slothbar-width
-                                    0))
-                     (placements
-                      (slothbar-bar-layout group-for-output available)))
-                (dolist (placement placements)
-                  (let ((item (slothbar-bar-layout-placement-item placement)))
-                    (when (eq :bar (slothbar-bar-layout-item-kind item))
-                      (let* ((config
-                              (slothbar-bar-layout-item-config item))
-                             (index (gethash item index-table)))
-                        (push (list
-                               :config config :index index :output output
-                               :x (slothbar-bar-layout-placement-x placement)
-                               :width (slothbar-bar-layout-placement-width
-                                       placement)
-                               :layout t)
-                              specs)))))))))))
+                        (slothbar-bar-layout-group-output group) outputs))
+                (push (list :config config :index index :output output)
+                      specs)))
+          (dolist (output
+                   (slothbar--bar-layout-outputs
+                    (slothbar-bar-layout-group-output group) outputs))
+            (let* ((geom (slothbar--find-display-geometry
+                          (or output slothbar-preferred-display)))
+                   (available (or (alist-get 'width geom)
+                                  slothbar-width
+                                  0))
+                   (placements (slothbar-bar-layout group available)))
+              (dolist (placement placements)
+                (let ((item (slothbar-bar-layout-placement-item placement)))
+                  (when (eq :bar (slothbar-bar-layout-item-kind item))
+                    (let* ((config
+                            (slothbar-bar-layout-item-config item))
+                           (index (gethash item index-table)))
+                      (push (list
+                             :config config :index index :output output
+                             :x (slothbar-bar-layout-placement-x placement)
+                             :width (slothbar-bar-layout-placement-width
+                                     placement)
+                             :layout t)
+                            specs))))))))))
     (nreverse specs)))
 
 (defun slothbar--bar-by-id (id bars)
