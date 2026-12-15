@@ -395,6 +395,72 @@
     (define-key map [mouse-1] (lambda () (interactive) t))
     (should (eq (slothbar-module--ensure-keymap m) map))))
 
+(ert-deftest slothbar-unit-desired-group-specs ()
+  "Explicit bar groups expand into placed bar specs."
+  (let* ((backend (make-slothbar-unit-output-backend
+                   :kind 'test :outputs '("A")))
+         (slothbar-bars
+          (list
+           (list
+            :output "A"
+            :group
+            (list
+             :start (list (list :id "a" :width 100 :stretch nil)
+                          (list :id "b" :width 200 :stretch nil))
+             :end (list (list :id "c" :width 50 :stretch nil)))))))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 10) (y-offset . 20)
+                   (width . 1000) (height . 700)))))
+      (let ((specs (slothbar--desired-bar-specs backend)))
+        (should (= 3 (length specs)))
+        (should (equal
+                 (mapcar (lambda (spec)
+                           (list (plist-get (plist-get spec :config) :id)
+                                 (plist-get spec :output)
+                                 (plist-get spec :x)
+                                 (plist-get spec :width)
+                                 (plist-get spec :layout)))
+                         specs)
+                 '(("a" "A" 0 100 t)
+                   ("b" "A" 100 200 t)
+                   ("c" "A" 950 50 t))))))))
+
+(ert-deftest slothbar-unit-reconcile-group-geometry ()
+  "Reconciliation creates grouped bars with output-local and root geometry."
+  (let* ((backend (make-slothbar-unit-output-backend
+                   :kind 'test :outputs '("A")))
+         (slothbar--backend backend)
+         (slothbar--bars nil)
+         (slothbar--enabled nil)
+         (slothbar-modules nil)
+         (slothbar-bars
+          (list
+           (list
+            :output "A"
+            :group
+            (list
+             :start (list (list :id "a" :width 100 :stretch nil)
+                          (list :id "b" :width 200 :stretch nil))
+             :end (list (list :id "c" :width 50 :stretch nil)))))))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 10) (y-offset . 20)
+                   (width . 1000) (height . 700)))))
+      (slothbar--reconcile-bars)
+      (should (= 3 (length slothbar--bars)))
+      (should
+       (equal
+        (mapcar (lambda (bar)
+                  (list (slothbar-id bar)
+                        (slothbar-local-x-offset bar)
+                        (slothbar-x-offset bar)
+                        (slothbar-pixel-width bar)))
+                slothbar--bars)
+        '((("a" "A") 0 10 100)
+          (("b" "A") 100 110 200)
+          (("c" "A") 950 960 50)))))))
+
 (ert-deftest slothbar-unit-make-bar-geometry ()
   "Bar construction honors per-bar geometry overrides and fallbacks."
   (let* ((slothbar-height 20)

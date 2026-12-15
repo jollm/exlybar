@@ -1039,17 +1039,23 @@ OPACITY defaults to 1.0 and may be any finite number."
 (defun slothbar-backend-wayland--apply-layer-state (surface visible)
   "Apply size, anchors, margins, and zone to SURFACE's layer surface.
 VISIBLE non-nil reserves the bar's exclusive zone."
-  (let ((layer (slothbar-backend-wayland-surface-layer-surface surface)))
+  (let* ((layer (slothbar-backend-wayland-surface-layer-surface surface))
+         (bar (slothbar-backend-wayland-surface-bar surface))
+         (width (max 1 (or (and bar (slothbar-pixel-width bar))
+                           slothbar-width
+                           1)))
+         (local-x (if bar (slothbar-local-x-offset bar) 0))
+         (bottom (if bar (slothbar-bottom bar) slothbar-is-bottom)))
     (elwl-layer-surface-set-size
-     layer 0 (slothbar-backend-wayland-surface-logical-height surface))
+     layer width (slothbar-backend-wayland-surface-logical-height surface))
     (elwl-layer-surface-set-anchor
-     layer (if slothbar-is-bottom '(bottom left right) '(top left right)))
+     layer (if bottom '(bottom left) '(top left)))
     (elwl-layer-surface-set-margin
      layer
-     (if slothbar-is-bottom 0 slothbar-margin-y)
+     (if bottom 0 slothbar-margin-y)
      0
-     (if slothbar-is-bottom slothbar-margin-y 0)
-     0)
+     (if bottom slothbar-margin-y 0)
+     local-x)
     (elwl-layer-surface-set-keyboard-interactivity layer 'none)
     (elwl-layer-surface-set-exclusive-zone
      layer (if visible (slothbar-backend-wayland--exclusive-zone surface) 0))
@@ -1058,12 +1064,15 @@ VISIBLE non-nil reserves the bar's exclusive zone."
 (defun slothbar-backend-wayland--offset-margin (surface)
   "Return top, right, bottom and left margins that move SURFACE off output.
 Used by `slothbar-wayland-hide-style' `offset'."
-  (let ((offset (- (+ (slothbar-backend-wayland-surface-logical-height surface)
-                      slothbar-margin-y
-                      1))))
-    (if slothbar-is-bottom
-        (list 0 0 offset 0)
-      (list offset 0 0 0))))
+  (let* ((bar (slothbar-backend-wayland-surface-bar surface))
+         (local-x (if bar (slothbar-local-x-offset bar) 0))
+         (bottom (if bar (slothbar-bottom bar) slothbar-is-bottom))
+         (offset (- (+ (slothbar-backend-wayland-surface-logical-height surface)
+                       slothbar-margin-y
+                       1))))
+    (if bottom
+        (list 0 0 offset local-x)
+      (list offset 0 0 local-x))))
 
 (defun slothbar-backend-wayland--on-configure (surface arguments)
   "Handle a layer-surface configure for SURFACE with ARGUMENTS."

@@ -119,6 +119,7 @@
 (require 'seq)
 
 (require 'slothbar-backend)
+(require 'slothbar-bar-layout)
 (require 'slothbar-color)
 (require 'slothbar-module)
 (require 'slothbar-util)
@@ -146,6 +147,8 @@
   (pixel-width 0 :type 'integer)
   (pixel-height 0 :type 'integer)
   font-px-sizes
+  (local-x-offset 0 :type 'integer)
+  (layout-placed nil)
   (x-offset 0 :type 'integer)
   (y-offset 0 :type 'integer)
   (scale 1 :type 'integer)
@@ -805,32 +808,79 @@ configured, no bars are created."
          (slothbar-pixel-height bar)
          slothbar-font--color-code-map)))
 
-(defun slothbar--make-bar (backend config index geometry &optional output)
-  "Create a bar from CONFIG for BACKEND on OUTPUT.
-INDEX identifies CONFIG among the bar definitions.  GEOMETRY supplies
-fallback offsets."
+(defun slothbar--bar-layout-outputs (output outputs)
+  "Expand bar layout OUTPUT to a list of matching output names.
+OUTPUTS is the list of available output names."
+  (cond
+   ((null output) (list nil))
+   ((eq output :each) outputs)
+   ((listp output)
+    (cl-loop for name in output
+             when (member name outputs)
+             collect name))
+   ((stringp output)
+    (when (member output outputs)
+      (list output)))
+   (t nil)))
+
+(defun slothbar--bar-rect (config geometry &optional local-x width)
+  "Compute geometry for CONFIG in GEOMETRY.
+LOCAL-X is the output-local bar x coordinate.  WIDTH is its resolved width.
+When either is nil, retain legacy per-bar offset/width behavior."
   (let* ((height (or (plist-get config :height) slothbar-height))
          (bottom (if (plist-member config :bottom)
                      (plist-get config :bottom)
                    slothbar-is-bottom))
-         (x-offset (or (plist-get config :offset-x)
-                       (alist-get 'x-offset geometry)))
+         (geom-x (alist-get 'x-offset geometry))
+         (x-offset (if (numberp local-x)
+                       (+ (or geom-x 0) local-x)
+                     (or (plist-get config :offset-x) geom-x)))
+         (width (if (numberp width)
+                    width
+                  (or (plist-get config :width)
+                      (alist-get 'width geometry))))
          (y-offset (or (plist-get config :offset-y)
                        (if bottom
                            (- (+ (alist-get 'y-offset geometry)
                                  (alist-get 'height geometry))
                               height)
                          (alist-get 'y-offset geometry)))))
+    (list :height height :bottom bottom
+          :local-x (or local-x 0)
+          :width width :x-offset x-offset :y-offset y-offset)))
+
+(defun slothbar--make-bar
+    (backend config index geometry &optional output placement)
+  "Create a bar from CONFIG for BACKEND on OUTPUT.
+INDEX identifies CONFIG among the bar definitions.  GEOMETRY supplies
+fallback offsets.  PLACEMENT, when non-nil, supplies :x and :width from
+bar-group layout."
+  (let* ((local-x (and placement (plist-member placement :x)
+                       (plist-get placement :x)))
+         (placement-width (and placement
+                               (plist-member placement :width)
+                               (plist-get placement :width)))
+         (rect (slothbar--bar-rect config geometry local-x placement-width))
+         (height (plist-get rect :height))
+         (bottom (plist-get rect :bottom))
+         (local-x (plist-get rect :local-x))
+         (width (plist-get rect :width))
+         (x-offset (plist-get rect :x-offset))
+         (y-offset (plist-get rect :y-offset)))
     (slothbar-create
      :id (list (or (plist-get config :id) index) output)
      :config config
      :display-backend backend
      :output output
-     :pixel-width (or (plist-get config :width)
-                      (alist-get 'width geometry))
+     :pixel-width width
      :pixel-height height
      :font-px-sizes (slothbar-font--precompute-px-sizes
                      height slothbar-font--color-code-map)
+     :local-x-offset local-x
+     :layout-placed (and placement
+                         (or (plist-member placement :x)
+                             (plist-member placement :width))
+                         t)
      :x-offset x-offset
      :y-offset y-offset
      :bottom bottom)))
@@ -846,26 +896,57 @@ fallback offsets."
 
 (defun slothbar--desired-bar-specs (backend)
   "Return desired bar specs for BACKEND from `slothbar-bars'."
-  (let ((outputs (slothbar-backend-output-names backend)))
-    (cl-loop
-     for config in (slothbar--bar-configs)
-     for index from 0
-     for output = (plist-get config :output)
-     append
-     (cond
-      ((null output)
-       (list (list :config config :index index :output nil)))
-      ((eq output :each)
-       (mapcar (lambda (name) (list :config config :index index :output name))
-               outputs))
-      ((listp output)
-       (cl-loop for name in output
-                when (member name outputs)
-                collect (list :config config :index index :output name)))
-      ((stringp output)
-       (when (member output outputs)
-         (list (list :config config :index index :output output))))
-      (t nil)))))
+  (let* ((outputs (slothbar-backend-output-names backend))
+         (groups (slothbar-bar-layout-normalize
+                  (slothbar--bar-configs)))
+         (index-table (make-hash-table :test 'eq))
+         (next-index 0)
+         (specs nil))
+    (dolist (group groups)
+      (dolist (item (slothbar-bar-layout-group-items group))
+        (puthash item next-index index-table)
+        (setq next-index (1+ next-index))))
+    (dolist (group groups)
+      (let* ((items (slothbar-bar-layout-group-items group))
+             (flat (and (= 1 (length items))
+                        (null (slothbar-bar-layout-item-directive
+                               (car items)))))
+             (group-output (slothbar-bar-layout-group-output group))
+             (group-outputs
+              (slothbar--bar-layout-outputs group-output outputs)))
+        (dolist (output group-outputs)
+          (if flat
+              (let* ((item (car items))
+                     (config (slothbar-bar-layout-item-config item))
+                     (index (gethash item index-table)))
+                (push (list :config config :index index :output output)
+                      specs))
+            (let* ((geom (slothbar--find-display-geometry
+                          (or output slothbar-preferred-display)))
+                   (available (or (alist-get 'width geom)
+                                  slothbar-width
+                                  0))
+                   (placements
+                    (slothbar-bar-layout
+                     group available
+                     (lambda (config)
+                       (or (plist-get config :width)
+                           (when-let* ((id (plist-get config :id))
+                                       (bar (slothbar--bar-by-id
+                                             (list id) slothbar--bars)))
+                             (slothbar-pixel-width bar))
+                           0)))))
+              (dolist (placement placements)
+                (let* ((item (slothbar-bar-layout-placement-item placement))
+                       (config (slothbar-bar-layout-item-config item))
+                       (index (gethash item index-table)))
+                  (push (list :config config :index index :output output
+                              :x (slothbar-bar-layout-placement-x placement)
+                              :width (slothbar-bar-layout-placement-width
+                                      placement)
+                              :layout t)
+                        specs))))))))
+    (nreverse specs)))
 
 (defun slothbar--bar-by-id (id bars)
   "Return the bar in BARS whose id is ID."
@@ -895,23 +976,26 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
          (output (plist-get spec :output))
          (geom (slothbar--find-display-geometry
                 (or output slothbar-preferred-display)))
-         (height (or (plist-get config :height) slothbar-height))
-         (bottom (if (plist-member config :bottom)
-                     (plist-get config :bottom)
-                   slothbar-is-bottom))
-         (x-offset (or (plist-get config :offset-x)
-                       (alist-get 'x-offset geom)))
-         (y-offset (or (plist-get config :offset-y)
-                       (if bottom
-                           (- (+ (alist-get 'y-offset geom)
-                                 (alist-get 'height geom))
-                              height)
-                         (alist-get 'y-offset geom))))
-         (width (or (plist-get config :width)
-                    (alist-get 'width geom)))
+         (placement-local-x (and (plist-member spec :x)
+                                 (plist-get spec :x)))
+         (placement-width (and (plist-member spec :width)
+                               (plist-get spec :width)))
+         (rect (slothbar--bar-rect config geom
+                                   placement-local-x placement-width))
+         (height (plist-get rect :height))
+         (bottom (plist-get rect :bottom))
+         (local-x (plist-get rect :local-x))
+         (width (plist-get rect :width))
+         (x-offset (plist-get rect :x-offset))
+         (y-offset (plist-get rect :y-offset))
+         (layout-placed
+          (and (or (plist-member spec :x) (plist-member spec :width)) t))
          (old-config (slothbar-config bar))
          (old-output (slothbar-output bar))
          (old-height (slothbar-pixel-height bar))
+         (old-width (slothbar-pixel-width bar))
+         (old-local-x (slothbar-local-x-offset bar))
+         (old-layout-placed (slothbar-layout-placed bar))
          (old-x (slothbar-x-offset bar))
          (old-y (slothbar-y-offset bar))
          (old-bottom (slothbar-bottom bar))
@@ -928,16 +1012,16 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
                    (not (equal
                          (slothbar-backend-output-name backend output)
                          (slothbar-backend-output-name backend old-output))))))
-         (width-changed
-          (not (equal (plist-get old-config :width)
-                      (plist-get config :width))))
+         (width-changed (not (equal width old-width)))
          (surface-changed
           (or output-changed
               width-changed
               (not (equal height old-height))
               (not (equal x-offset old-x))
               (not (equal y-offset old-y))
-              (not (equal bottom old-bottom))))
+              (not (equal bottom old-bottom))
+              (not (equal local-x old-local-x))
+              (not (equal layout-placed old-layout-placed))))
          (modules-changed (not (equal old-modules new-modules)))
          (changed (or surface-changed
                       modules-changed
@@ -955,6 +1039,8 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
             (slothbar-id bar) (list (or (plist-get config :id) index) output)
             (slothbar-pixel-height bar) height
             (slothbar-pixel-width bar) width
+            (slothbar-local-x-offset bar) local-x
+            (slothbar-layout-placed bar) layout-placed
             (slothbar-x-offset bar) x-offset
             (slothbar-y-offset bar) y-offset
             (slothbar-bottom bar) bottom)
@@ -1020,7 +1106,8 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
                 (unless (slothbar--bar-by-id id kept)
                   (let* ((geom (slothbar--find-display-geometry
                                 (or output slothbar-preferred-display)))
-                         (bar (slothbar--make-bar backend config index geom output)))
+                         (bar (slothbar--make-bar
+                               backend config index geom output spec)))
                     (setq kept (append kept (list bar)))
                     (setq slothbar--bars kept)
                     (slothbar--with-bar bar
@@ -1149,10 +1236,16 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
              (geom (slothbar--find-display-geometry display))
              (height (or (plist-get config :height)
                          (slothbar-pixel-height bar)))
-             (width (or (plist-get config :width)
-                        (alist-get 'width geom)))
-             (x-offset (or (plist-get config :offset-x)
-                           (alist-get 'x-offset geom)))
+             (layout-placed (slothbar-layout-placed bar))
+             (width (if layout-placed
+                        (slothbar-pixel-width bar)
+                      (or (plist-get config :width)
+                          (alist-get 'width geom))))
+             (x-offset (if layout-placed
+                           (+ (or (alist-get 'x-offset geom) 0)
+                              (slothbar-local-x-offset bar))
+                         (or (plist-get config :offset-x)
+                             (alist-get 'x-offset geom))))
              (y-offset (or (plist-get config :offset-y)
                            (if (slothbar-bottom bar)
                                (- (+ (alist-get 'y-offset geom)
