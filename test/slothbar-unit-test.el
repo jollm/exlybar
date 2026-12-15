@@ -42,6 +42,7 @@
 (require 'slothbar-format)
 (require 'slothbar-sysinfo)
 (require 'slothbar-layout)
+(require 'slothbar-bar-layout)
 (require 'slothbar-module)
 (require 'slothbar-date)
 (require 'slothbar-draw-op)
@@ -67,6 +68,151 @@
   (mapcar (lambda (group)
             (mapcar #'slothbar-module-name group))
           layout))
+
+(defun slothbar-unit--bar-placement (placements id)
+  "Find the bar placement with configuration :id ID."
+  (cl-find id placements
+           :key (lambda (placement)
+                  (plist-get
+                   (slothbar-bar-layout-item-config
+                    (slothbar-bar-layout-placement-item placement))
+                   :id))
+           :test #'equal))
+
+(ert-deftest slothbar-unit-bar-layout-normalize-flat ()
+  "Each flat bar plist normalizes to an independent group."
+  (let* ((entry (list :output "OUT" :id "flat" :modules '((m))))
+         (groups (slothbar-bar-layout-normalize (list entry)))
+         (group (car groups))
+         (item (car (slothbar-bar-layout-group-items group))))
+    (should (= 1 (length groups)))
+    (should (equal "OUT" (slothbar-bar-layout-group-output group)))
+    (should (= 1 (length (slothbar-bar-layout-group-items group))))
+    (should (equal entry (slothbar-bar-layout-item-config item)))
+    (should (null (slothbar-bar-layout-item-directive item)))
+    (should (eq 't (slothbar-bar-layout-item-stretch item)))
+    (should (eq :center (slothbar-bar-layout-item-align item)))))
+
+(ert-deftest slothbar-unit-bar-layout-normalize-group ()
+  "Explicit groups preserve directive order and content."
+  (let* ((entry
+          (list
+           :output :each
+           :group
+           (list :left (list (list :id "a") (list :id "b"))
+                 :center (list :id "c")
+                 :right (list (list :id "d")))))
+         (group (car (slothbar-bar-layout-normalize (list entry))))
+         (items (slothbar-bar-layout-group-items group)))
+    (should (eq :each (slothbar-bar-layout-group-output group)))
+    (should (equal
+             (mapcar (lambda (item)
+                       (cons (plist-get
+                              (slothbar-bar-layout-item-config item)
+                              :id)
+                             (slothbar-bar-layout-item-directive item)))
+                     items)
+             '(("a" . :start) ("b" . :start)
+               ("c" . :center) ("d" . :end))))
+    (should-error
+     (slothbar-bar-layout-normalize
+      (list (list :group (list :left (list :id "a")) :modules '((m))))))))
+
+(ert-deftest slothbar-unit-bar-layout-stretch-weights ()
+  "Stretched bars split available space by weight."
+  (let* ((group
+          (car (slothbar-bar-layout-normalize
+                (list (list :group
+                            (list :start
+                                  (list (list :id "a")
+                                        (list :id "b" :stretch 3))))))))
+         (placements (slothbar-bar-layout group 500))
+         (a (slothbar-unit--bar-placement placements "a"))
+         (b (slothbar-unit--bar-placement placements "b")))
+    (should (= 0 (slothbar-bar-layout-placement-x a)))
+    (should (= 125 (slothbar-bar-layout-placement-width a)))
+    (should (= 125 (slothbar-bar-layout-placement-x b)))
+    (should (= 375 (slothbar-bar-layout-placement-width b)))))
+
+(ert-deftest slothbar-unit-bar-layout-fixed-and-flex ()
+  "Fixed bars keep width while flex bars share the remainder."
+  (let* ((group
+          (car (slothbar-bar-layout-normalize
+                (list (list :group
+                            (list :start
+                                  (list (list :id "fixed"
+                                              :width 100
+                                              :stretch nil)
+                                        (list :id "flex"))))))))
+         (placements (slothbar-bar-layout group 500))
+         (fixed (slothbar-unit--bar-placement placements "fixed"))
+         (flex (slothbar-unit--bar-placement placements "flex")))
+    (should (= 0 (slothbar-bar-layout-placement-x fixed)))
+    (should (= 100 (slothbar-bar-layout-placement-width fixed)))
+    (should (= 100 (slothbar-bar-layout-placement-x flex)))
+    (should (= 400 (slothbar-bar-layout-placement-width flex)))))
+
+(ert-deftest slothbar-unit-bar-layout-directives ()
+  "Start, center, and end blocks align to their edges."
+  (let* ((group
+          (car (slothbar-bar-layout-normalize
+                (list (list :group
+                            (list :start
+                                  (list (list :id "s" :width 50 :stretch nil))
+                                  :center
+                                  (list (list :id "c" :width 100 :stretch nil))
+                                  :end
+                                  (list (list :id "e" :width 60 :stretch nil))))))))
+         (placements (slothbar-bar-layout group 500))
+         (s (slothbar-unit--bar-placement placements "s"))
+         (c (slothbar-unit--bar-placement placements "c"))
+         (e (slothbar-unit--bar-placement placements "e")))
+    (should (= 0 (slothbar-bar-layout-placement-x s)))
+    (should (= 200 (slothbar-bar-layout-placement-x c)))
+    (should (= 440 (slothbar-bar-layout-placement-x e)))))
+
+(ert-deftest slothbar-unit-bar-layout-align ()
+  "Natural-width independent bars align within their available space."
+  (dolist (case '((:start 0) (:center 200) (:end 400)))
+    (let* ((group
+            (car (slothbar-bar-layout-normalize
+                  (list (list :id "flat" :width 100 :stretch nil
+                              :align (car case))))))
+           (placement (car (slothbar-bar-layout group 500))))
+      (should (= (cadr case)
+                 (slothbar-bar-layout-placement-x placement)))
+      (should (= 100 (slothbar-bar-layout-placement-width placement))))))
+
+(ert-deftest slothbar-unit-bar-layout-capped-stretch-align ()
+  "Alignment positions a width-capped stretched bar within its slot."
+  (let* ((group
+          (car (slothbar-bar-layout-normalize
+                (list (list :group
+                            (list :start
+                                  (list (list :id "a" :width 100 :align :center)
+                                        (list :id "b" :width 100 :align :end))))))))
+         (placements (slothbar-bar-layout group 500))
+         (a (slothbar-unit--bar-placement placements "a"))
+         (b (slothbar-unit--bar-placement placements "b")))
+    (should (= 75 (slothbar-bar-layout-placement-x a)))
+    (should (= 100 (slothbar-bar-layout-placement-width a)))
+    (should (= 400 (slothbar-bar-layout-placement-x b)))
+    (should (= 100 (slothbar-bar-layout-placement-width b)))))
+
+(ert-deftest slothbar-unit-bar-layout-overlap-and-overflow ()
+  "Overlapping and overlong layouts signal errors."
+  (let ((overlap
+         (car (slothbar-bar-layout-normalize
+               (list (list :group
+                           (list :start
+                                 (list (list :id "a" :width 300 :stretch nil))
+                                 :end
+                                 (list (list :id "b" :width 300 :stretch nil)))))))))
+    (should-error (slothbar-bar-layout overlap 500)))
+  (let ((overrun
+         (car (slothbar-bar-layout-normalize
+               (list (list :id "wide" :width 600 :stretch nil))))))
+    (should-error (slothbar-bar-layout overrun 500))))
 
 (ert-deftest slothbar-unit-layout-alignment ()
   "Modules are grouped by :left, :center, :right."
