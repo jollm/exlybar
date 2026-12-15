@@ -8,9 +8,9 @@
 ;; Keywords: frames, hardware
 
 ;; This program is free software: you can redistribute it and/or modify
-;; it under the terms of the GNU General Public License as published by the
-;; Free Software Foundation, either version 3 of the License, or (at your
-;; option) any later version.
+;; it under the terms of the GNU General Public License as published by the Free
+;; Software Foundation, either version 3 of the License, or (at your option)
+;; any later version.
 
 ;; This program is distributed in the hope that it will be useful, but
 ;; WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
@@ -24,15 +24,16 @@
 
 ;; Pure normalization and geometry for slothbar bar groups.
 ;;
-;; A group contains bars under `:start', `:center', and `:end' directives.
-;; Each bar may set `:stretch' to nil, t, or a positive numeric weight, and
-;; `:align' to `:start', `:center', or `:end'.  Flat bar plists normalize to
-;; independent single-bar groups so they retain their previous identity.
+;; A group entry is a plist with `:start', `:center', and `:end' directives
+;; (with `:left' and `:right' aliases).  Each directive holds a list of items:
+;; bar plists or gaps.  Gaps are written `(:gap-px PIXELS)' or
+;; `(:gap-weight NUMBER)'.
 ;;
-;; Layout allocates a slot to every bar.  Fixed bars use their natural width.
-;; Stretched bars split remaining space by weight.  A bar whose actual width
-;; is smaller than its slot (an explicitly capped stretch bar, or an
-;; independent fixed bar) is aligned within that slot.
+;; Bars use `:width' for a fixed width or `:weight' for a share of the
+;; remaining space.  A bar with neither fills the remaining space as if its
+;; weight were 1.  Weighted bars and weighted gaps share the remaining space
+;; using the same proportional allocation.  Flat bar plists normalize to
+;; independent single-bar groups so they retain their previous identity.
 
 ;;; Code:
 
@@ -48,10 +49,12 @@
 (cl-defstruct (slothbar-bar-layout-item
                (:constructor slothbar-bar-layout-item-create)
                (:copier nil))
-  "A normalized bar entry inside a layout group."
+  "A normalized bar or gap entry inside a layout group."
+  kind
   config
   directive
-  stretch
+  weight
+  width
   align)
 
 (cl-defstruct (slothbar-bar-layout-placement
@@ -73,91 +76,17 @@
     (:right :end)
     (_ (error "Unknown bar layout directive: %S" key))))
 
-(defun slothbar-bar-layout--normalize-stretch (value)
-  "Validate and return a bar's :stretch VALUE."
-  (unless (or (null value)
-              (eq value t)
-              (and (numberp value) (> value 0)))
-    (error "Bar :stretch must be nil, t, or a positive number: %S" value))
-  value)
+(defun slothbar-bar-layout--normalize-weight (value what)
+  "Validate and return VALUE as a positive weight for WHAT."
+  (unless (and (numberp value) (> value 0))
+    (error "%s must be a positive number: %S" what value))
+  (float value))
 
 (defun slothbar-bar-layout--normalize-align (value)
   "Validate and return a bar's :align VALUE."
   (unless (memq value '(:start :center :end))
     (error "Bar :align must be :start, :center, or :end: %S" value))
   value)
-
-(defun slothbar-bar-layout--item (config directive)
-  "Normalize bar CONFIG with DIRECTIVE."
-  (slothbar-bar-layout-item-create
-   :config config
-   :directive directive
-   :stretch (slothbar-bar-layout--normalize-stretch
-             (if (plist-member config :stretch)
-                 (plist-get config :stretch)
-               t))
-   :align (slothbar-bar-layout--normalize-align
-           (if (plist-member config :align)
-               (plist-get config :align)
-             :center))))
-
-(defun slothbar-bar-layout--bar-list (value)
-  "Normalize a group directive VALUE to a list of bar configurations."
-  (cond
-   ((null value) nil)
-   ((and (listp value) (keywordp (car value))) (list value))
-   ((listp value) value)
-   (t (error "Group directive must contain bar plists: %S" value))))
-
-(defun slothbar-bar-layout--group-items (spec)
-  "Normalize group plist SPEC into layout items."
-  (unless (listp spec)
-    (error "Bar :group must be a plist: %S" spec))
-  (let (items)
-    (cl-loop for (key value) on spec by #'cddr
-             do (let ((directive
-                       (slothbar-bar-layout--normalize-directive key)))
-                  (dolist (bar (slothbar-bar-layout--bar-list value))
-                    (push (slothbar-bar-layout--item bar directive)
-                          items))))
-    (nreverse items)))
-
-(defun slothbar-bar-layout-normalize-entry (entry)
-  "Normalize one `slothbar-bars' ENTRY into a layout group."
-  (let ((output (plist-get entry :output)))
-    (if (plist-member entry :group)
-        (progn
-          (when (plist-member entry :modules)
-            (error "A bar entry cannot contain both :group and :modules"))
-          (slothbar-bar-layout-group-create
-           :output output
-           :items (slothbar-bar-layout--group-items
-                   (plist-get entry :group))))
-      (slothbar-bar-layout-group-create
-       :output output
-       :items (list (slothbar-bar-layout--item entry nil))))))
-
-(defun slothbar-bar-layout-normalize (entries)
-  "Normalize `slothbar-bars'-style ENTRIES into layout groups.
-Each flat bar entry becomes its own independent single-bar group."
-  (mapcar #'slothbar-bar-layout-normalize-entry entries))
-
-(defun slothbar-bar-layout--weight (stretch)
-  "Return STRETCH as a positive numeric weight, or nil when fixed."
-  (cond
-   ((null stretch) nil)
-   ((eq stretch t) 1.0)
-   ((numberp stretch) (float stretch))
-   (t (error "Invalid bar :stretch value: %S" stretch))))
-
-(defun slothbar-bar-layout--width (config width-fn)
-  "Return CONFIG's natural width using WIDTH-FN when :width is absent."
-  (let ((width (if (plist-member config :width)
-                   (plist-get config :width)
-                 (if width-fn (funcall width-fn config) 0))))
-    (unless (and (integerp width) (>= width 0))
-      (error "Bar width must be a non-negative integer: %S" width))
-    width))
 
 (defun slothbar-bar-layout--explicit-width (config)
   "Return CONFIG's explicit :width, or nil."
@@ -166,6 +95,130 @@ Each flat bar entry becomes its own independent single-bar group."
       (unless (and (integerp width) (>= width 0))
         (error "Bar width must be a non-negative integer: %S" width))
       width)))
+
+(defun slothbar-bar-layout--gap-item-p (item)
+  "Return non-nil when ITEM is a gap plist."
+  (and (listp item)
+       (or (plist-member item :gap-px)
+           (plist-member item :gap-weight))))
+
+(defun slothbar-bar-layout--gap-item (item directive)
+  "Normalize gap ITEM with DIRECTIVE."
+  (let ((fixed (plist-member item :gap-px))
+        (weight (plist-member item :gap-weight)))
+    (when (and fixed weight)
+      (error "Gap cannot set both :gap-px and :gap-weight: %S" item))
+    (cond
+     (fixed
+      (let ((width (plist-get item :gap-px)))
+        (unless (and (integerp width) (>= width 0))
+          (error "Gap :gap-px must be a non-negative integer: %S" width))
+        (slothbar-bar-layout-item-create
+         :kind :gap :directive directive :width width :align :start)))
+     (t
+      (slothbar-bar-layout-item-create
+       :kind :gap :directive directive
+       :weight (slothbar-bar-layout--normalize-weight
+                (plist-get item :gap-weight) "Gap :gap-weight")
+       :align :start)))))
+
+(defun slothbar-bar-layout--bar-item (config directive)
+  "Normalize bar CONFIG with DIRECTIVE."
+  (when (plist-member config :stretch)
+    (error "Bar :stretch is no longer supported; use :weight: %S" config))
+  (let* ((explicit (slothbar-bar-layout--explicit-width config))
+         (specified (when (plist-member config :weight)
+                      (slothbar-bar-layout--normalize-weight
+                       (plist-get config :weight) "Bar :weight")))
+         (weight (cond
+                  (explicit nil)
+                  (specified specified)
+                  (t 1.0))))
+    (slothbar-bar-layout-item-create
+     :kind :bar
+     :config config
+     :directive directive
+     :weight weight
+     :width explicit
+     :align (slothbar-bar-layout--normalize-align
+             (if (plist-member config :align)
+                 (plist-get config :align)
+               :center)))))
+
+(defun slothbar-bar-layout--item (item directive)
+  "Normalize ITEM with DIRECTIVE."
+  (unless (and (listp item) (keywordp (car item)))
+    (error "Bar layout item must be a plist: %S" item))
+  (if (slothbar-bar-layout--gap-item-p item)
+      (slothbar-bar-layout--gap-item item directive)
+    (slothbar-bar-layout--bar-item item directive)))
+
+(defun slothbar-bar-layout--item-list (value)
+  "Normalize a group directive VALUE to a list of items."
+  (cond
+   ((null value) nil)
+   ((and (listp value) (keywordp (car value))) (list value))
+   ((listp value) value)
+   (t (error "Group directive must contain item plists: %S" value))))
+
+(defun slothbar-bar-layout--group-directive-p (key)
+  "Return non-nil when KEY is a bar group directive."
+  (memq key '(:start :center :end :left :right)))
+
+(defun slothbar-bar-layout--group-items (spec)
+  "Normalize group plist SPEC into layout items."
+  (unless (listp spec)
+    (error "Bar group must be a plist: %S" spec))
+  (let (items)
+    (cl-loop for (key value) on spec by #'cddr
+             do (cond
+                 ((eq key :output) nil)
+                 ((slothbar-bar-layout--group-directive-p key)
+                  (let ((directive
+                         (slothbar-bar-layout--normalize-directive key)))
+                    (dolist (item (slothbar-bar-layout--item-list value))
+                      (push (slothbar-bar-layout--item item directive)
+                            items))))
+                 (t (error "Unknown bar group key: %S" key))))
+    (nreverse items)))
+
+(defun slothbar-bar-layout--group-entry-p (entry)
+  "Return non-nil when ENTRY is a bar group plist."
+  (and (listp entry)
+       (cl-loop for key in entry by #'cddr
+                when (slothbar-bar-layout--group-directive-p key)
+                return t)))
+
+(defun slothbar-bar-layout-normalize-entry (entry)
+  "Normalize one `slothbar-bars' ENTRY into a layout group."
+  (let ((output (plist-get entry :output)))
+    (cond
+     ((plist-member entry :group)
+      (when (plist-member entry :modules)
+        (error "A bar entry cannot contain both :group and :modules"))
+      (let ((spec (plist-get entry :group)))
+        (when (and (listp spec) (plist-member spec :output))
+          (setq output (plist-get spec :output)))
+        (slothbar-bar-layout-group-create
+         :output output
+         :items (slothbar-bar-layout--group-items spec))))
+     ((slothbar-bar-layout--group-entry-p entry)
+      (when (plist-member entry :modules)
+        (error "A bar group entry cannot also contain :modules"))
+      (slothbar-bar-layout-group-create
+       :output output
+       :items (slothbar-bar-layout--group-items entry)))
+     ((slothbar-bar-layout--gap-item-p entry)
+      (error "Gap items must appear inside a group directive: %S" entry))
+     (t
+      (slothbar-bar-layout-group-create
+       :output output
+       :items (list (slothbar-bar-layout--bar-item entry nil)))))))
+
+(defun slothbar-bar-layout-normalize (entries)
+  "Normalize `slothbar-bars'-style ENTRIES into layout groups.
+Each flat bar entry becomes its own independent single-bar group."
+  (mapcar #'slothbar-bar-layout-normalize-entry entries))
 
 (defun slothbar-bar-layout--distribute (total weights)
   "Distribute TOTAL integer pixels across positive WEIGHTS."
@@ -256,27 +309,20 @@ Each flat bar entry becomes its own independent single-bar group."
                        previous current)))
   placements)
 
-(defun slothbar-bar-layout (group available-length &optional width-fn)
+(defun slothbar-bar-layout (group available-length)
   "Lay out GROUP along AVAILABLE-LENGTH pixels.
-WIDTH-FN, when non-nil, is called with each bar configuration and should
-return its natural width.  Explicit `:width' values override WIDTH-FN.
-Return a list of `slothbar-bar-layout-placement' in item order."
+Return a list of `slothbar-bar-layout-placement' in item order,
+including placements for gap items."
   (let ((items (slothbar-bar-layout-group-items group)))
     (cond
      ((null items) nil)
      ((and (= 1 (length items))
+           (eq :bar (slothbar-bar-layout-item-kind (car items)))
            (null (slothbar-bar-layout-item-directive (car items))))
       ;; A flat bar is an independent group: its slot is the whole edge.
       (let* ((item (car items))
-             (config (slothbar-bar-layout-item-config item))
-             (explicit (slothbar-bar-layout--explicit-width config))
-             (base (slothbar-bar-layout--width config width-fn))
-             (weight (slothbar-bar-layout--weight
-                      (slothbar-bar-layout-item-stretch item)))
-             (width (if weight
-                        (if explicit (min explicit available-length)
-                          available-length)
-                      base))
+             (width (or (slothbar-bar-layout-item-width item)
+                        available-length))
              (placement
               (slothbar-bar-layout-placement-create
                :item item
@@ -290,51 +336,32 @@ Return a list of `slothbar-bar-layout-placement' in item order."
       (when (cl-some (lambda (item)
                        (null (slothbar-bar-layout-item-directive item)))
                      items)
-        (error "Bars without a directive must be the only bar in their group"))
-      (let* ((weights (mapcar
-                       (lambda (item)
-                         (slothbar-bar-layout--weight
-                          (slothbar-bar-layout-item-stretch item)))
-                       items))
-             (explicit-widths (mapcar
-                               (lambda (item)
-                                 (slothbar-bar-layout--explicit-width
-                                  (slothbar-bar-layout-item-config item)))
-                               items))
-             (base-widths (mapcar
-                           (lambda (item)
-                             (slothbar-bar-layout--width
-                              (slothbar-bar-layout-item-config item)
-                              width-fn))
-                           items))
-             (fixed-width
-              (cl-loop for weight in weights
-                       for width in base-widths
-                       when (null weight) sum width))
+        (error "Items without a directive must be the only bar in their group"))
+      (let* ((fixed-width
+              (cl-loop for item in items
+                       when (null (slothbar-bar-layout-item-weight item))
+                       sum (or (slothbar-bar-layout-item-width item) 0)))
              (leftover (max 0 (- available-length fixed-width)))
-             (flex-indices (cl-loop for weight in weights
-                                    for index from 0
-                                    when weight collect index))
-             (flex-shares (slothbar-bar-layout--distribute
-                           leftover
-                           (cl-loop for index in flex-indices
-                                    collect (nth index weights))))
+             (flex-items (cl-remove-if-not
+                          (lambda (item)
+                            (slothbar-bar-layout-item-weight item))
+                          items))
+             (flex-shares
+              (slothbar-bar-layout--distribute
+               leftover
+               (mapcar #'slothbar-bar-layout-item-weight flex-items)))
+             (flex-index 0)
              (slots nil)
              (widths nil))
-        (cl-loop for weight in weights
-                 for explicit in explicit-widths
-                 for base in base-widths
-                 for index from 0
-                 do (let ((flex-index (cl-position index flex-indices)))
-                      (if weight
-                          (let* ((slot (nth flex-index flex-shares))
-                                 (width (if explicit
-                                            (min explicit slot)
-                                          slot)))
-                            (push slot slots)
-                            (push width widths))
-                        (push base slots)
-                        (push base widths))))
+        (dolist (item items)
+          (if (slothbar-bar-layout-item-weight item)
+              (let ((share (nth flex-index flex-shares)))
+                (push share slots)
+                (push share widths)
+                (setq flex-index (1+ flex-index)))
+            (let ((width (or (slothbar-bar-layout-item-width item) 0)))
+              (push width slots)
+              (push width widths))))
         (slothbar-bar-layout--check
          (slothbar-bar-layout--placements
           items (nreverse slots) (nreverse widths) available-length)

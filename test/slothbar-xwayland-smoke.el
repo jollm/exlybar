@@ -822,42 +822,35 @@ Return VALUE."
   (setq slothbar-bars
         (list
          (list :output "HEADLESS-1"
-               :group
-               (list
-                :start
-                (list (list :id "layout-start"
-                            :width 200
-                            :height 20
-                            :stretch nil
-                            :modules
-                            (list (lambda ()
-                                    (slothbar-module-create
-                                     :name "layout-start" :format "start"
-                                     :lpad 2 :rpad 2)))))
-                :end
-                (list (list :id "layout-end"
-                            :width 200
-                            :height 24
-                            :stretch nil
-                            :modules
-                            (list (lambda ()
-                                    (slothbar-module-create
-                                     :name "layout-end" :format "end"
-                                     :lpad 2 :rpad 2)))))))
+               :start
+               (list (list :id "layout-start"
+                           :width 200
+                           :height 20
+                           :modules
+                           (list (lambda ()
+                                   (slothbar-module-create
+                                    :name "layout-start" :format "start"
+                                    :lpad 2 :rpad 2)))))
+               :end
+               (list (list :id "layout-end"
+                           :width 200
+                           :height 24
+                           :modules
+                           (list (lambda ()
+                                   (slothbar-module-create
+                                    :name "layout-end" :format "end"
+                                    :lpad 2 :rpad 2))))))
          (list :output "HEADLESS-1"
-               :group
-               (list
-                :start
-                (list (list :id "layout-bottom"
-                            :width 300
-                            :height 20
-                            :bottom t
-                            :stretch nil
-                            :modules
-                            (list (lambda ()
-                                    (slothbar-module-create
-                                     :name "layout-bottom" :format "bottom"
-                                     :lpad 2 :rpad 2)))))))))
+               :start
+               (list (list :id "layout-bottom"
+                           :width 300
+                           :height 20
+                           :bottom t
+                           :modules
+                           (list (lambda ()
+                                   (slothbar-module-create
+                                    :name "layout-bottom" :format "bottom"
+                                    :lpad 2 :rpad 2))))))))
   (slothbar--start)
   (let* ((start-bar (cl-find "layout-start" slothbar--bars
                              :key (lambda (bar)
