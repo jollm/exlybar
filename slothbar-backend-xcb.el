@@ -134,7 +134,8 @@ has no suitable visual."
   gc
   gs
   cache
-  width)
+  width
+  height)
 
 (defun slothbar-backend-xcb--current-surface ()
   "Return the current bar's xcb surface, if any."
@@ -266,6 +267,28 @@ has no suitable visual."
   "Return BAR's xcb surface."
   (and bar (slothbar-surface bar)))
 
+(defun slothbar-backend-xcb--bar-width (bar)
+  "Return BAR's pixel width, falling back to global width settings."
+  (let ((width (and bar (slothbar-pixel-width bar))))
+    (if (and (numberp width) (> width 0))
+        width
+      (max 1 (or slothbar-width 1)))))
+
+(defun slothbar-backend-xcb--bar-height (bar)
+  "Return BAR's pixel height, falling back to global height settings."
+  (let ((height (and bar (slothbar-pixel-height bar))))
+    (if (and (numberp height) (> height 0))
+        height
+      (max 1 (or slothbar-height 1)))))
+
+(defun slothbar-backend-xcb--bar-geometry (bar)
+  "Return a plist describing BAR's root rectangle and edge."
+  (list :x (if bar (slothbar-x-offset bar) slothbar-offset-x)
+        :y (if bar (slothbar-y-offset bar) slothbar-offset-y)
+        :width (slothbar-backend-xcb--bar-width bar)
+        :height (slothbar-backend-xcb--bar-height bar)
+        :bottom (if bar (slothbar-bottom bar) slothbar-is-bottom)))
+
 (defun slothbar-backend-xcb--do-struts
     (backend bar top bottom left top-start-x top-end-x
              bottom-start-x bottom-end-x)
@@ -299,82 +322,93 @@ the top strut; BOTTOM-START-X and BOTTOM-END-X delimit the bottom strut."
                            :bottom-start-x bottom-start-x
                            :bottom-end-x bottom-end-x))))))
 
+(defun slothbar-backend-xcb--bar-struts (bar root-window-height)
+  "Return struts for BAR given ROOT-WINDOW-HEIGHT.
+The value is a list (TOP BOTTOM LEFT TOP-START-X TOP-END-X
+BOTTOM-START-X BOTTOM-END-X).  Bars placed on one edge each declare their
+own horizontal span, so window managers can combine adjacent bars."
+  (let* ((geom (slothbar-backend-xcb--bar-geometry bar))
+         (x (plist-get geom :x))
+         (y (plist-get geom :y))
+         (width (plist-get geom :width))
+         (height (plist-get geom :height))
+         (bottom (plist-get geom :bottom))
+         (start-x x)
+         (end-x (max start-x (1- (+ x width))))
+         (top (if bottom 0 (+ y height slothbar-margin-y)))
+         (bottom-strut (if bottom
+                           (max 0 (+ (- root-window-height y)
+                                     slothbar-margin-y))
+                         0)))
+    (list top bottom-strut 0
+          (if bottom 0 start-x)
+          (if bottom 0 end-x)
+          (if bottom start-x 0)
+          (if bottom end-x 0))))
+
 (defun slothbar-backend-xcb--configure-struts (backend bar &optional hide?)
   "Configure BAR's struts on BACKEND.
 If HIDE? is non-nil, configure struts to make the bar invisible."
   (if hide?
       (slothbar-backend-xcb--do-struts backend bar 0 0 0 0 0 0 0)
-    (pcase-let* (((eieio (height root-window-height))
-                  (xcb:+request-unchecked+reply
-                      (slothbar-backend-xcb-connection backend)
-                      (make-instance 'xcb:GetGeometry
-                                     :drawable
-                                     (slothbar-backend-xcb--root-window-id
-                                      backend))))
-                 ((map ('y-offset mon-y-offset) ('height mon-height))
-                  (slothbar--find-display-geometry
-                   (or (slothbar-output bar) slothbar-preferred-display)))
-                 (bottom-strut (if slothbar-is-bottom
-                                   (+ slothbar-height slothbar-margin-y
-                                      (- root-window-height
-                                         (+ mon-y-offset mon-height)))
-                                 0)))
-      (slothbar-backend-xcb--do-struts
-       backend bar
-       (if slothbar-is-bottom 0
-         (+ slothbar-height slothbar-offset-y slothbar-margin-y))
-       bottom-strut
-       slothbar-offset-x
-       (if slothbar-is-bottom 0
-         slothbar-offset-x)
-       (if slothbar-is-bottom 0
-         (1- (+ slothbar-offset-x slothbar-width)))
-       (if slothbar-is-bottom slothbar-offset-x
-         0)
-       (if slothbar-is-bottom (1- (+ slothbar-offset-x slothbar-width))
-         0)))))
+    (let* ((root-window-height
+            (slot-value
+             (xcb:+request-unchecked+reply
+                 (slothbar-backend-xcb-connection backend)
+               (make-instance 'xcb:GetGeometry
+                              :drawable
+                              (slothbar-backend-xcb--root-window-id
+                               backend)))
+             'height))
+           (struts (slothbar-backend-xcb--bar-struts
+                    bar root-window-height)))
+      (apply #'slothbar-backend-xcb--do-struts
+             backend bar struts))))
 
 (defun slothbar-backend-xcb--configure-geom (backend bar)
   "Configure BAR's window geometry on BACKEND."
   (when-let* ((surface (slothbar-backend-xcb--surface bar)))
-    (let ((ecw (xcb:+request-checked+request-check
-                   (slothbar-backend-xcb-connection backend)
-                 (make-instance 'xcb:ConfigureWindow
-                                :window
-                                (slothbar-backend-xcb-surface-window surface)
-                                :value-mask (logior xcb:ConfigWindow:X
-                                                    xcb:ConfigWindow:Y
-                                                    xcb:ConfigWindow:Width
-                                                    xcb:ConfigWindow:Height)
-                                :x slothbar-offset-x
-                                :y slothbar-offset-y
-                                :width slothbar-width
-                                :height slothbar-height))))
+    (let* ((geom (slothbar-backend-xcb--bar-geometry bar))
+           (ecw (xcb:+request-checked+request-check
+                    (slothbar-backend-xcb-connection backend)
+                  (make-instance 'xcb:ConfigureWindow
+                                 :window
+                                 (slothbar-backend-xcb-surface-window surface)
+                                 :value-mask (logior xcb:ConfigWindow:X
+                                                     xcb:ConfigWindow:Y
+                                                     xcb:ConfigWindow:Width
+                                                     xcb:ConfigWindow:Height)
+                                 :x (plist-get geom :x)
+                                 :y (plist-get geom :y)
+                                 :width (plist-get geom :width)
+                                 :height (plist-get geom :height)))))
       (slothbar--log-debug*
        "slothbar-refresh: configure window errors: %s" ecw))))
 
 (defun slothbar-backend-xcb--configure-pos (backend bar)
   "Configure BAR's window position on BACKEND."
   (when-let* ((surface (slothbar-backend-xcb--surface bar)))
-    (let ((ecw (xcb:+request-checked+request-check
-                   (slothbar-backend-xcb-connection backend)
-                 (make-instance 'xcb:ConfigureWindow
-                                :window
-                                (slothbar-backend-xcb-surface-window surface)
-                                :value-mask (logior xcb:ConfigWindow:X
-                                                    xcb:ConfigWindow:Y)
-                                :x slothbar-offset-x
-                                :y slothbar-offset-y))))
+    (let* ((geom (slothbar-backend-xcb--bar-geometry bar))
+           (ecw (xcb:+request-checked+request-check
+                    (slothbar-backend-xcb-connection backend)
+                  (make-instance 'xcb:ConfigureWindow
+                                 :window
+                                 (slothbar-backend-xcb-surface-window surface)
+                                 :value-mask (logior xcb:ConfigWindow:X
+                                                     xcb:ConfigWindow:Y)
+                                 :x (plist-get geom :x)
+                                 :y (plist-get geom :y)))))
       (slothbar--log-debug*
        "slothbar-refresh: configure window errors: %s" ecw))))
 
 (defun slothbar-backend-xcb--change-background (backend bar &optional color)
   "Change BAR's background pixel attribute in BACKEND with optional COLOR."
   (when-let* ((surface (slothbar-backend-xcb--surface bar)))
-    (let ((connection (slothbar-backend-xcb-connection backend))
-          (window (slothbar-backend-xcb-surface-window surface))
-          (gc (slothbar-backend-xcb-surface-gc surface))
-          (pixmap (slothbar-backend-xcb-surface-pixmap surface)))
+    (let* ((geom (slothbar-backend-xcb--bar-geometry bar))
+           (connection (slothbar-backend-xcb-connection backend))
+           (window (slothbar-backend-xcb-surface-window surface))
+           (gc (slothbar-backend-xcb-surface-gc surface))
+           (pixmap (slothbar-backend-xcb-surface-pixmap surface)))
       (xcb:+request connection
           (make-instance 'xcb:ChangeWindowAttributes
                          :window window
@@ -391,21 +425,23 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
                          :background (slothbar-backend-xcb--background-pixel)
                          :foreground (slothbar-backend-xcb--background-pixel)))
       (slothbar-render-fill-rectangle
-       connection gc pixmap slothbar-width slothbar-height))))
+       connection gc pixmap
+       (plist-get geom :width) (plist-get geom :height)))))
 
 (defun slothbar-backend-xcb--configure-wm-hints (backend bar)
   "Configure BAR's icccm and ewmh hints on BACKEND."
   (when-let* ((surface (slothbar-backend-xcb--surface bar)))
-    (let ((connection (slothbar-backend-xcb-connection backend))
-          (window (slothbar-backend-xcb-surface-window surface)))
+    (let* ((geom (slothbar-backend-xcb--bar-geometry bar))
+           (connection (slothbar-backend-xcb-connection backend))
+           (window (slothbar-backend-xcb-surface-window surface)))
       (xcb:+request-checked connection
           (make-instance 'xcb:icccm:set-WM_SIZE_HINTS
                          :window window
                          :data (xcb:icccm:-WM_SIZE_HINTS
-                                :x slothbar-offset-x
-                                :y slothbar-offset-y
-                                :width slothbar-width
-                                :height slothbar-height)))
+                                :x (plist-get geom :x)
+                                :y (plist-get geom :y)
+                                :width (plist-get geom :width)
+                                :height (plist-get geom :height))))
       (xcb:+request-checked connection
           (make-instance 'xcb:ewmh:set-_NET_WM_DESKTOP
                          :window window
@@ -455,12 +491,15 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
     ((backend slothbar-backend-xcb) (bar slothbar) layout damage)
   "Draw LAYOUT into BAR and update its X window in BACKEND."
   (when-let* ((surface (slothbar-backend-xcb--surface bar)))
-    (let ((connection (slothbar-backend-xcb-connection backend))
-          (window (slothbar-backend-xcb-surface-window surface))
-          (gc (slothbar-backend-xcb-surface-gc surface))
-          (pixmap (slothbar-backend-xcb-surface-pixmap surface))
-          (module-surfaces
-           (slothbar-backend-xcb-surface-module-surfaces surface)))
+    (let* ((geom (slothbar-backend-xcb--bar-geometry bar))
+           (bar-width (plist-get geom :width))
+           (bar-height (plist-get geom :height))
+           (connection (slothbar-backend-xcb-connection backend))
+           (window (slothbar-backend-xcb-surface-window surface))
+           (gc (slothbar-backend-xcb-surface-gc surface))
+           (pixmap (slothbar-backend-xcb-surface-pixmap surface))
+           (module-surfaces
+            (slothbar-backend-xcb-surface-module-surfaces surface)))
       (if (null damage)
           (xcb:+request connection
               (make-instance 'xcb:CopyArea
@@ -468,7 +507,7 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
                              :dst-drawable window
                              :gc gc
                              :src-x 0 :src-y 0 :dst-x 0 :dst-y 0
-                             :width slothbar-width :height slothbar-height))
+                             :width bar-width :height bar-height))
         (dolist (segment damage)
           (pcase-let ((`(,left ,right) segment))
             (xcb:+request connection
@@ -479,7 +518,7 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
                                :src-x left :src-y 0
                                :dst-x left :dst-y 0
                                :width (- right left)
-                               :height slothbar-height)))))
+                               :height bar-height)))))
       (dolist (placement layout)
         (pcase-let* ((`((,x ,y) ,m) placement)
                      (width (slothbar-module-width m))
@@ -499,7 +538,7 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
                                     module-surface)
                                :src-x 0 :src-y 0 :dst-x x :dst-y y
                                :width width
-                               :height slothbar-height)))
+                               :height bar-height)))
           (slothbar-module-reposition m x y)))
       (xcb:flush connection))))
 
@@ -521,10 +560,11 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
            (pixmap (xcb:generate-id connection))
            (gc (xcb:generate-id connection))
            ((cl-struct slothbar-module width colors) module)
+           (height (slothbar-backend-xcb--bar-height bar))
            (background-pixel
             (slothbar-render-color->pixel
              (slothbar-module-rgb-background-color colors))))
-      (slothbar-render-create-pixmap connection pixmap width slothbar-height)
+      (slothbar-render-create-pixmap connection pixmap width height)
       (let ((egc
              (xcb:+request-checked+request-check connection
                  (make-instance 'xcb:CreateGC
@@ -540,8 +580,7 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
                                 :graphics-exposures 0))))
         (slothbar--log-debug* "create %s gc, errors %s"
                               (slothbar-module-name module) egc))
-      (slothbar-render-fill-rectangle connection gc pixmap
-                                      width slothbar-height)
+      (slothbar-render-fill-rectangle connection gc pixmap width height)
       (puthash module
                (slothbar-backend-xcb--module-surface-create
                 :pixmap pixmap
@@ -550,7 +589,8 @@ If HIDE? is non-nil, configure struts to make the bar invisible."
                 :gc gc
                 :gs (slothbar-render-create-glyphset connection)
                 :cache (make-hash-table :test 'equal)
-                :width width)
+                :width width
+                :height height)
                table))))
 
 (cl-defmethod slothbar-backend-draw-module
@@ -624,13 +664,20 @@ A refreshed module may keep the same width while its text shrinks, so the
 pixmap is always refilled with the module background.
 This is done in the xcb BACKEND."
   (let* ((width (slothbar-module-width module))
+         (height (slothbar-backend-xcb--bar-height
+                  (slothbar-module--bar module)))
          (connection (slothbar-backend-xcb-connection backend))
          (colors (slothbar-module-colors module))
          (background-pixel
           (slothbar-render-color->pixel
            (slothbar-module-rgb-background-color colors)))
          (gc (slothbar-backend-xcb--module-surface-gc surface)))
-    (unless (= width (slothbar-backend-xcb--module-surface-width surface))
+    (unless (and (= width
+                    (or (slothbar-backend-xcb--module-surface-width surface)
+                        0))
+                 (= height
+                    (or (slothbar-backend-xcb--module-surface-height surface)
+                        0)))
       (when (slothbar-backend-xcb--module-surface-picture surface)
         (xcb:+request connection
             (make-instance 'xcb:render:FreePicture
@@ -643,13 +690,15 @@ This is done in the xcb BACKEND."
               (make-instance 'xcb:FreePixmap :pixmap pixmap)))
         (let ((new-pixmap (xcb:generate-id connection)))
           (slothbar-render-create-pixmap connection new-pixmap
-                                         width slothbar-height)
+                                         width height)
           (setf (slothbar-backend-xcb--module-surface-pixmap surface)
                 new-pixmap
                 (slothbar-backend-xcb--module-surface-picture surface)
                 (slothbar-render-create-picture connection new-pixmap)
                 (slothbar-backend-xcb--module-surface-width surface)
-                width))))
+                width
+                (slothbar-backend-xcb--module-surface-height surface)
+                height))))
     (xcb:+request-checked+request-check connection
         (make-instance 'xcb:ChangeGC
                        :gc gc
@@ -660,7 +709,7 @@ This is done in the xcb BACKEND."
     (slothbar-render-fill-rectangle
      connection gc
      (slothbar-backend-xcb--module-surface-pixmap surface)
-     width slothbar-height)
+     width height)
     surface))
 
 (defun slothbar-backend-xcb--load-glyphs (backend module surface)
@@ -717,15 +766,17 @@ This is done in the xcb BACKEND."
 
 (defun slothbar-backend-xcb--popup-position (bar x y width height)
   "Return clamped root coordinates for a popup of WIDTH x HEIGHT on BAR at X,Y."
-  (let* ((bar-x (or (slothbar-x-offset bar) slothbar-offset-x 0))
-         (bar-y (or (slothbar-y-offset bar) slothbar-offset-y 0))
-         (bottom (or (slothbar-bottom bar) slothbar-is-bottom))
-         (geometry (ignore-errors
-                     (slothbar--find-display-geometry (slothbar-output bar))))
-         (mon-x (or (alist-get 'x-offset geometry) 0))
-         (mon-y (or (alist-get 'y-offset geometry) 0))
-         (mon-width (or (alist-get 'width geometry) 0))
-         (mon-height (or (alist-get 'height geometry) 0))
+  (let* ((geom (slothbar-backend-xcb--bar-geometry bar))
+         (bar-x (plist-get geom :x))
+         (bar-y (plist-get geom :y))
+         (bottom (plist-get geom :bottom))
+         (display-geom (ignore-errors
+                         (slothbar--find-display-geometry
+                          (slothbar-output bar))))
+         (mon-x (or (alist-get 'x-offset display-geom) 0))
+         (mon-y (or (alist-get 'y-offset display-geom) 0))
+         (mon-width (or (alist-get 'width display-geom) 0))
+         (mon-height (or (alist-get 'height display-geom) 0))
          (popup-x (+ bar-x (or x 0)))
          (popup-y (if bottom
                       (- (+ bar-y (or y 0)) height)
@@ -1316,6 +1367,9 @@ DATA is the X Expose event."
                    :window id
                    :gc (xcb:generate-id connection)
                    :pixmap (xcb:generate-id connection)))
+         (geom (slothbar-backend-xcb--bar-geometry bar))
+         (width (plist-get geom :width))
+         (height (plist-get geom :height))
          (parent (slothbar-backend-xcb--root-window-id backend))
          (depth (slot-value (xcb:+request-unchecked+reply
                                 connection
@@ -1331,10 +1385,10 @@ DATA is the X Expose event."
                        :wid id
                        :parent parent
                        :override-redirect 1
-                       :x slothbar-offset-x
-                       :y slothbar-offset-y
-                       :width 1
-                       :height slothbar-height
+                       :x (plist-get geom :x)
+                       :y (plist-get geom :y)
+                       :width width
+                       :height height
                        :border-width 1
                        :class xcb:WindowClass:InputOutput
                        :visual 0
@@ -1371,7 +1425,7 @@ DATA is the X Expose event."
                                ,xcb:Atom:_NET_WM_STATE_ABOVE)))
     (slothbar-render-create-pixmap connection
                                    (slothbar-backend-xcb-surface-pixmap surface)
-                                   slothbar-width slothbar-height)
+                                   width height)
     (let ((egc
            (xcb:+request-checked+request-check connection
                (make-instance 'xcb:CreateGC
@@ -1388,7 +1442,7 @@ DATA is the X Expose event."
      connection
      (slothbar-backend-xcb-surface-gc surface)
      (slothbar-backend-xcb-surface-pixmap surface)
-     slothbar-width slothbar-height)
+     width height)
     (xcb:flush connection)
     surface))
 

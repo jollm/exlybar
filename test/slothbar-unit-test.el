@@ -4054,5 +4054,47 @@
     (setq slothbar-date-preferred-calendar nil)
     (should (eq 'gregorian (slothbar-date--select-calendar m)))))
 
+(ert-deftest slothbar-unit-xcb-bar-geometry ()
+  "The XCB backend resolves geometry from each bar."
+  (require 'slothbar-backend-xcb)
+  (let ((bar (slothbar-create :pixel-width 200
+                              :pixel-height 20
+                              :x-offset 1080
+                              :y-offset 700
+                              :bottom t)))
+    (should (equal (slothbar-backend-xcb--bar-geometry bar)
+                   '(:x 1080 :y 700 :width 200 :height 20 :bottom t))))
+  (let ((slothbar-width 500)
+        (slothbar-height 30)
+        (slothbar-offset-x 4)
+        (slothbar-offset-y 5)
+        (slothbar-is-bottom t))
+    (should (equal (slothbar-backend-xcb--bar-geometry nil)
+                   '(:x 4 :y 5 :width 500 :height 30 :bottom t)))))
+
+(ert-deftest slothbar-unit-xcb-bar-struts ()
+  "The XCB backend gives each bar struts over its own edge span."
+  (require 'slothbar-backend-xcb)
+  (let ((slothbar-margin-y 2)
+        (top (slothbar-create :pixel-width 200
+                              :pixel-height 20
+                              :x-offset 0
+                              :y-offset 0))
+        (end (slothbar-create :pixel-width 200
+                              :pixel-height 24
+                              :x-offset 1080
+                              :y-offset 0))
+        (bottom (slothbar-create :pixel-width 300
+                                 :pixel-height 20
+                                 :x-offset 0
+                                 :y-offset 700
+                                 :bottom t)))
+    (should (equal (slothbar-backend-xcb--bar-struts top 720)
+                   '(22 0 0 0 199 0 0)))
+    (should (equal (slothbar-backend-xcb--bar-struts end 720)
+                   '(26 0 0 1080 1279 0 0)))
+    (should (equal (slothbar-backend-xcb--bar-struts bottom 720)
+                   '(0 22 0 0 0 0 299)))))
+
 (provide 'slothbar-unit-test)
 ;;; slothbar-unit-test.el ends here

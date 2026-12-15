@@ -126,6 +126,20 @@ Return VALUE."
           (slot-value reply 'width)
           (slot-value reply 'height))))
 
+(defun slothbar-smoke--strut-partial (window)
+  "Return WINDOW's top, bottom, and partial strut values."
+  (let ((reply (xcb:+request-unchecked+reply
+                   (slothbar-xcb-connection)
+                 (make-instance 'xcb:ewmh:get-_NET_WM_STRUT_PARTIAL
+                                :window window))))
+    (when reply
+      (list :top (slot-value reply 'top)
+            :bottom (slot-value reply 'bottom)
+            :top-start-x (slot-value reply 'top-start-x)
+            :top-end-x (slot-value reply 'top-end-x)
+            :bottom-start-x (slot-value reply 'bottom-start-x)
+            :bottom-end-x (slot-value reply 'bottom-end-x)))))
+
 (defun slothbar-smoke--module-pixmap-data (_backend module)
   "Return MODULE's live X pixmap bytes."
   (let* ((table (slothbar-backend-xcb--module-surface-table module))
@@ -801,6 +815,121 @@ Return VALUE."
       (slothbar-smoke--check
        "X two-bar geometry resizes both X windows"
        resized)))
+  (slothbar-exit)
+  (setq slothbar-bars nil)
+
+  ;; Grouped bar layouts position windows and struts independently on X.
+  (setq slothbar-bars
+        (list
+         (list :output "HEADLESS-1"
+               :group
+               (list
+                :start
+                (list (list :id "layout-start"
+                            :width 200
+                            :height 20
+                            :stretch nil
+                            :modules
+                            (list (lambda ()
+                                    (slothbar-module-create
+                                     :name "layout-start" :format "start"
+                                     :lpad 2 :rpad 2)))))
+                :end
+                (list (list :id "layout-end"
+                            :width 200
+                            :height 24
+                            :stretch nil
+                            :modules
+                            (list (lambda ()
+                                    (slothbar-module-create
+                                     :name "layout-end" :format "end"
+                                     :lpad 2 :rpad 2)))))))
+         (list :output "HEADLESS-1"
+               :group
+               (list
+                :start
+                (list (list :id "layout-bottom"
+                            :width 300
+                            :height 20
+                            :bottom t
+                            :stretch nil
+                            :modules
+                            (list (lambda ()
+                                    (slothbar-module-create
+                                     :name "layout-bottom" :format "bottom"
+                                     :lpad 2 :rpad 2)))))))))
+  (slothbar--start)
+  (let* ((start-bar (cl-find "layout-start" slothbar--bars
+                             :key (lambda (bar)
+                                    (plist-get (slothbar-config bar) :id))
+                             :test #'equal))
+         (end-bar (cl-find "layout-end" slothbar--bars
+                           :key (lambda (bar)
+                                  (plist-get (slothbar-config bar) :id))
+                           :test #'equal))
+         (bottom-bar (cl-find "layout-bottom" slothbar--bars
+                              :key (lambda (bar)
+                                     (plist-get (slothbar-config bar) :id))
+                              :test #'equal))
+         (start-window (and start-bar
+                            (slothbar-backend-xcb-surface-window
+                             (slothbar-surface start-bar))))
+         (end-window (and end-bar
+                          (slothbar-backend-xcb-surface-window
+                           (slothbar-surface end-bar))))
+         (bottom-window (and bottom-bar
+                             (slothbar-backend-xcb-surface-window
+                              (slothbar-surface bottom-bar)))))
+    (slothbar-smoke--check
+     "X grouped layout gives each bar a sized surface"
+     (and start-bar end-bar bottom-bar
+          start-window end-window bottom-window
+          (not (eq start-window end-window))
+          (not (eq end-window bottom-window))
+          (equal (slothbar-backend-xcb--bar-geometry start-bar)
+                 '(:x 0 :y 0 :width 200 :height 20 :bottom nil))
+          (equal (slothbar-backend-xcb--bar-geometry end-bar)
+                 '(:x 1080 :y 0 :width 200 :height 24 :bottom nil))
+          (equal (slothbar-backend-xcb--bar-geometry bottom-bar)
+                 '(:x 0 :y 700 :width 300 :height 20 :bottom t))))
+    (slothbar-smoke--check
+     "X grouped layout sizes each bar's module surfaces"
+     (let ((start-module (car (slothbar-module-list start-bar)))
+           (end-module (car (slothbar-module-list end-bar))))
+       (and (= 20 (slothbar-backend-xcb--bar-height start-bar))
+            (= 24 (slothbar-backend-xcb--bar-height end-bar))
+            (= 20 (slothbar-backend-xcb--module-surface-height
+                   (gethash
+                    start-module
+                    (slothbar-backend-xcb--module-surface-table
+                     start-module))))
+            (= 24 (slothbar-backend-xcb--module-surface-height
+                   (gethash
+                    end-module
+                    (slothbar-backend-xcb--module-surface-table
+                     end-module)))))))
+    (slothbar-smoke--check
+     "X grouped layout reports partial struts for each bar span"
+     (let ((start-struts
+            (slothbar-smoke--strut-partial start-window))
+           (end-struts
+            (slothbar-smoke--strut-partial end-window))
+           (bottom-struts
+            (slothbar-smoke--strut-partial bottom-window))
+           (margin slothbar-margin-y))
+       (and (equal (list (plist-get start-struts :top)
+                         (plist-get start-struts :bottom)
+                         (plist-get start-struts :top-start-x)
+                         (plist-get start-struts :top-end-x))
+                   (list (+ 20 margin) 0 0 199))
+            (equal (list (plist-get end-struts :top)
+                         (plist-get end-struts :top-start-x)
+                         (plist-get end-struts :top-end-x))
+                   (list (+ 24 margin) 1080 1279))
+            (equal (list (plist-get bottom-struts :bottom)
+                         (plist-get bottom-struts :bottom-start-x)
+                         (plist-get bottom-struts :bottom-end-x))
+                   (list (+ 20 margin) 0 299))))))
   (slothbar-exit)
   (setq slothbar-bars nil)
 
