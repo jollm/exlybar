@@ -1264,9 +1264,7 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
 (defun slothbar ()
   "Start slothbar."
   (if (display-graphic-p)
-      (fontsloth-async-load-and-cache-fonts
-       (slothbar-font-map-candidates)
-       :finish-func (lambda (_) (slothbar--start-safe)))
+      (slothbar--start-safe)
     (message "Slothbar requires a graphical display to run")))
 
 ;;;###autoload

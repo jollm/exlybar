@@ -187,11 +187,9 @@ Do this only when OPER eq \\='set and WHERE is nil."
   (when (and (not where) (eq 'set oper)
              (not (equal nval slothbar-font-candidates)))
     (let ((candidates (slothbar-font-map-candidates nval)))
-      (fontsloth-async-load-and-cache-fonts
-       candidates
-       :finish-func
-       (lambda (_)
-         (slothbar-font--apply-color-code-map candidates))))))
+      (run-at-time 0 nil
+                   #'(lambda (_)
+                       (slothbar-font--apply-color-code-map candidates))))))
 
 (cl-defun slothbar-font--precompute-px-sizes (height &optional font-map)
   "Given a HEIGHT, compute pixel sizes for all fonts in the FONT-MAP.
