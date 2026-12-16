@@ -270,7 +270,11 @@ or `slothbar-font--color-code-map'."
                  (bound-and-true-p slothbar--enabled))
         (when (boundp 'slothbar--geometry-changed?)
           (setq slothbar--geometry-changed? t))
-        (run-at-time 0 nil #'slothbar-refresh-modules)))))
+        (run-at-time
+         0 nil
+         (if (fboundp 'slothbar-refresh)
+             #'slothbar-refresh
+           #'slothbar-refresh-modules))))))
 
 (defcustom slothbar-font-px-delta
   [0.0

@@ -102,6 +102,15 @@ indented line."
   "Default: backends without per-bar surfaces need no setup."
   nil)
 
+(cl-defgeneric slothbar-backend-update-bar (backend bar)
+  "Update BACKEND's existing surface for BAR in place when possible.
+Return non-nil when BAR's existing surface was reused.  A nil return asks
+the core to destroy and recreate the surface.")
+
+(cl-defmethod slothbar-backend-update-bar ((_backend t) (_bar t))
+  "Default: backends without in-place updates need a surface recreate."
+  nil)
+
 (cl-defgeneric slothbar-backend-destroy-bar (backend bar)
   "Destroy BACKEND's per-bar surface for BAR.")
 

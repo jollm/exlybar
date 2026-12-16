@@ -1013,6 +1013,41 @@
   (push 'exit (slothbar-unit-lifecycle-events m))
   (setf (slothbar-module-initialized m) nil))
 
+(ert-deftest slothbar-unit-reconcile-invalid-layout-warns ()
+  "Invalid bar layouts warn and leave existing bars intact."
+  (let* ((backend (make-slothbar-unit-output-backend
+                   :kind 'test :outputs '("A")))
+         (slothbar--backend backend)
+         (slothbar--bars nil)
+         (slothbar--enabled nil)
+         (slothbar-modules nil)
+         (warnings nil)
+         (slothbar-bars
+          (list (list :id "keep" :output "A" :width 100))))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 0) (y-offset . 0)
+                   (width . 500) (height . 500))))
+              ((symbol-function 'display-warning)
+               (lambda (_type message &rest _)
+                 (push message warnings)))
+              ((symbol-function 'run-at-time)
+               (lambda (&rest _) nil)))
+      (slothbar--reconcile-bars)
+      (should (= 1 (length slothbar--bars)))
+      (let ((bar (car slothbar--bars)))
+        (setq slothbar-bars
+              (list
+               (list
+                :start (list (list :id "a" :output "A" :width 300))
+                :end (list (list :id "b" :output "A" :width 300)))))
+        (slothbar--reconcile-bars)
+        (should (= 1 (length slothbar--bars)))
+        (should (eq bar (car slothbar--bars)))
+        (should (= 1 (length warnings)))
+        (should (string-match-p
+                 "Invalid slothbar-bars layout" (car warnings)))))))
+
 (ert-deftest slothbar-unit-reconcile-replaces-bar-modules ()
   "Changing a running bar's :modules replaces those modules in place."
   (let* ((slothbar-modules nil)
@@ -2169,12 +2204,31 @@
                (lambda (&rest _) :resized))
               ((symbol-function 'run-at-time)
                (lambda (_time _repeat fn) (funcall fn)))
-              ((symbol-function 'slothbar-refresh-modules)
+              ((symbol-function 'slothbar-refresh)
                (lambda () (setq refreshed t))))
       (slothbar-font--watch-px-size 'slothbar-height 24 'set nil)
       (should (eq slothbar-font-px-size :resized))
       (should slothbar--geometry-changed?)
       (should refreshed))))
+
+(ert-deftest slothbar-unit-refresh-uses-global-height ()
+  "Refresh updates bar height from the global `slothbar-height'."
+  (let* ((bar (slothbar-create
+               :config '(:output :each :bottom nil)
+               :output "A" :pixel-height 20 :pixel-width 100))
+         (slothbar--bars (list bar))
+         (slothbar-height 30)
+         (slothbar--geometry-changed? nil))
+    (cl-letf (((symbol-function 'slothbar--find-display-geometry)
+               (lambda (_display)
+                 '((x-offset . 0) (y-offset . 10)
+                   (width . 800) (height . 200))))
+              ((symbol-function 'run-at-time)
+               (lambda (&rest _) nil)))
+      (slothbar-refresh))
+    (should (= 30 (slothbar-pixel-height bar)))
+    (should (vectorp (slothbar-font-px-sizes bar)))
+    (should slothbar--geometry-changed?)))
 
 (ert-deftest slothbar-unit-font-px-scale-watcher ()
   "Changing the font scale recomputes pixel sizes."

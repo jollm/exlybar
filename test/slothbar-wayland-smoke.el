@@ -859,8 +859,8 @@
           (eq bar-a (car slothbar--bars))
           (eq bar-b (cadr slothbar--bars))))
     (slothbar-wayland-check
-     "runtime reconfiguration recreates only the changed surface"
-     (and (not (eq surface-a (slothbar-surface bar-a)))
+     "runtime reconfiguration reuses only the changed surface"
+     (and (eq surface-a (slothbar-surface bar-a))
           (eq surface-b (slothbar-surface bar-b))))
     (slothbar-wayland-check
      "runtime reconfiguration updates the changed bar height"

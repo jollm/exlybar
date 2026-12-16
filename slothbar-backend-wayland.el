@@ -101,7 +101,9 @@
 (declare-function elwl-layer-surface-set-size "elwl" (&rest args))
 (declare-function elwl-object-add-listener "elwl" (&rest args))
 (declare-function elwl-object-version "elwl" (&rest args))
+(declare-function elwl-output-geometry "elwl" (&rest args))
 (declare-function elwl-output-list "elwl" (&rest args))
+(declare-function elwl-output-modes "elwl" (&rest args))
 (declare-function elwl-output-name "elwl" (&rest args))
 (declare-function elwl-output-object "elwl" (&rest args))
 (declare-function elwl-output-p "elwl" (&rest args))
@@ -750,7 +752,9 @@ When DAMAGE is nil, clear and redraw the whole frame."
   (let* ((existing (slothbar-backend-wayland-surface-frame surface))
          (frame (or existing
                     (slothbar-backend-wayland--blank-frame surface)))
-         (full (or (null damage) (null existing)))
+         (full (or (null damage)
+                   (null existing)
+                   (not (slothbar-backend-wayland-surface-rendered surface))))
          (scale (slothbar-backend-wayland-surface-scale surface))
          (stride (slothbar-backend-wayland-surface-frame-stride surface))
          (height (slothbar-backend-wayland-surface-frame-height surface)))
@@ -781,8 +785,13 @@ When DAMAGE is nil, clear and redraw the whole frame."
       (run-at-time
        0 nil
        (lambda ()
-         (when (slothbar-enabled-p)
-           (slothbar-refresh-modules)))))))
+         (when (and (slothbar-enabled-p)
+                    (not (slothbar-backend-wayland-surface-hidden surface)))
+           (let ((bar (slothbar-backend-wayland-surface-bar surface))
+                 (frame (slothbar-backend-wayland-surface-frame surface)))
+             (if (and bar frame (slothbar-visible bar))
+                 (slothbar-backend-wayland--present-frame surface frame)
+               (slothbar-refresh-modules nil bar)))))))))
 
 (defun slothbar-backend-wayland--rebuild-frame (surface)
   "Create a pool, two buffers, and a blank frame for SURFACE."
@@ -818,7 +827,10 @@ When DAMAGE is nil, clear and redraw the whole frame."
             (slothbar-backend-wayland--blank-frame surface)
             (slothbar-backend-wayland-surface-rendered surface) nil
             (slothbar-backend-wayland-surface-presented surface) nil
-            (slothbar-backend-wayland-surface-pending surface) nil))
+            (slothbar-backend-wayland-surface-pending surface) nil)
+      ;; A blank frame needs a full compose and present on the next refresh.
+      (when-let* ((bar (slothbar-backend-wayland-surface-bar surface)))
+        (setf (slothbar-placements bar) nil)))
     surface))
 
 (defun slothbar-backend-wayland--destroy-pool (pool buffers)
@@ -1036,6 +1048,29 @@ OPACITY defaults to 1.0 and may be any finite number."
   (+ (slothbar-backend-wayland-surface-logical-height surface)
      slothbar-margin-y))
 
+(defun slothbar-backend-wayland--output-logical-width (surface)
+  "Return SURFACE's output logical width, or nil when unknown."
+  (let* ((output (slothbar-backend-wayland-surface-output surface))
+         (scale (max 1 (or (slothbar-backend-wayland-surface-scale surface) 1)))
+         (modes (and output (elwl-output-modes output)))
+         (mode (or (cl-find-if
+                    (lambda (mode)
+                      (memq 'current (plist-get mode :flags)))
+                    modes)
+                   (cl-find-if
+                    (lambda (mode)
+                      (memq 'preferred (plist-get mode :flags)))
+                    modes)
+                   (car modes)))
+         (width (plist-get mode :width))
+         (height (plist-get mode :height))
+         (geometry (and output (elwl-output-geometry output)))
+         (transform (format "%s" (plist-get geometry :transform))))
+    (when (member transform '("90" "270" "flipped_90" "flipped_270"))
+      (setq width height))
+    (and (integerp width) (> width 0)
+         (max 1 (floor (/ width scale))))))
+
 (defun slothbar-backend-wayland--apply-layer-state (surface visible)
   "Apply size, anchors, margins, and zone to SURFACE's layer surface.
 VISIBLE non-nil reserves the bar's exclusive zone."
@@ -1045,15 +1080,24 @@ VISIBLE non-nil reserves the bar's exclusive zone."
                            slothbar-width
                            1)))
          (local-x (if bar (slothbar-local-x-offset bar) 0))
-         (bottom (if bar (slothbar-bottom bar) slothbar-is-bottom)))
+         (bottom (if bar (slothbar-bottom bar) slothbar-is-bottom))
+         (output-width
+          (or (slothbar-backend-wayland--output-logical-width surface)
+              (and (integerp slothbar-width) (> slothbar-width 0)
+                   slothbar-width)
+              (+ local-x width)))
+         (right-margin (max 0 (- output-width local-x width))))
+    ;; A positive exclusive zone is only meaningful when the surface is
+    ;; anchored to one edge or an edge plus both perpendicular edges.
+    ;; Anchoring left and right with width 0 lets margins select the segment.
     (elwl-layer-surface-set-size
-     layer width (slothbar-backend-wayland-surface-logical-height surface))
+     layer 0 (slothbar-backend-wayland-surface-logical-height surface))
     (elwl-layer-surface-set-anchor
-     layer (if bottom '(bottom left) '(top left)))
+     layer (if bottom '(bottom left right) '(top left right)))
     (elwl-layer-surface-set-margin
      layer
      (if bottom 0 slothbar-margin-y)
-     0
+     right-margin
      (if bottom slothbar-margin-y 0)
      local-x)
     (elwl-layer-surface-set-keyboard-interactivity layer 'none)
@@ -1107,6 +1151,8 @@ Used by `slothbar-wayland-hide-style' `offset'."
         (when (eq bar slothbar--bar)
           (setq slothbar-width new-width))
         (slothbar-backend-wayland--rebuild-frame surface)
+        (when bar
+          (setf (slothbar-placements bar) nil))
         (unless initial
           (run-at-time 0 nil
                        (lambda () (slothbar-refresh-modules nil bar)))))
@@ -1311,6 +1357,12 @@ Used by `slothbar-wayland-hide-style' `offset'."
              5)
       (error "Timed out waiting for a layer-surface configure"))
     state))
+
+(cl-defmethod slothbar-backend-update-bar
+    ((_backend slothbar-backend-wayland) (bar slothbar))
+  "Keep BAR's existing Wayland layer surface for an in-place update.
+`slothbar-backend-show' reapplies its size, margins, and exclusive zone."
+  (and (slothbar-surface bar) t))
 
 (cl-defmethod slothbar-backend-destroy-bar
     ((backend slothbar-backend-wayland) (bar slothbar))

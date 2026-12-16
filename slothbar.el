@@ -969,6 +969,15 @@ matched by its config index and output."
         (list id)
       (list (plist-get spec :index) (plist-get spec :output)))))
 
+(defun slothbar--report-bar-layout-error (err)
+  "Report bar layout configuration error ERR without signaling."
+  (let ((message (error-message-string err)))
+    (slothbar--log-error "Invalid slothbar-bars layout: %s" message)
+    (display-warning
+     'slothbar
+     (format "Invalid slothbar-bars layout: %s" message)
+     :warning)))
+
 (defun slothbar--update-bar (backend bar spec)
   "Update BAR in place from SPEC.
 Keep BAR's identity so a configured :id survives runtime configuration
@@ -1034,9 +1043,6 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
           (when (slothbar-module-p m)
             (slothbar-module-exit m)))
         (setf (slothbar-module-list bar) nil))
-      (when surface-changed
-        (slothbar--with-bar bar
-          (ignore-errors (slothbar-backend-destroy-bar backend bar))))
       (setf (slothbar-config bar) config
             (slothbar-id bar) (list (or (plist-get config :id) index) output)
             (slothbar-pixel-height bar) height
@@ -1046,21 +1052,31 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
             (slothbar-x-offset bar) x-offset
             (slothbar-y-offset bar) y-offset
             (slothbar-bottom bar) bottom)
-      (when surface-changed
-        ;; Let the backend replace the configuration string with its
-        ;; resolved output object for Wayland; otherwise retain it.
-        (setf (slothbar-output bar) output))
-      (slothbar--refresh-bar-font-px-sizes bar)
-      (when (or surface-changed modules-changed)
-        (slothbar--with-bar bar
-          (when surface-changed
-            (slothbar-backend-create-bar backend bar))
-          (slothbar--construct-modules bar)
-          (slothbar--init-modules bar)
-          (when (and surface-changed
-                     slothbar--enabled
-                     (slothbar-visible bar))
-            (slothbar-backend-show backend bar)))))
+      (let ((surface-updated
+             (and surface-changed
+                  (not output-changed)
+                  (slothbar--with-bar bar
+                    (slothbar-backend-update-bar backend bar)))))
+        (when (and surface-changed (not surface-updated))
+          (slothbar--with-bar bar
+            (ignore-errors (slothbar-backend-destroy-bar backend bar)))
+          ;; Let the backend replace the configuration string with its
+          ;; resolved output object for Wayland; otherwise retain it.
+          (setf (slothbar-output bar) output))
+        (slothbar--refresh-bar-font-px-sizes bar)
+        (when (or surface-changed modules-changed)
+          ;; The new modules may be laid out differently, and any reused
+          ;; backend frame may have been cleared; force a full redraw.
+          (setf (slothbar-placements bar) nil)
+          (slothbar--with-bar bar
+            (when (and surface-changed (not surface-updated))
+              (slothbar-backend-create-bar backend bar))
+            (slothbar--construct-modules bar)
+            (slothbar--init-modules bar)
+            (when (and surface-changed
+                       slothbar--enabled
+                       (slothbar-visible bar))
+              (slothbar-backend-show backend bar))))))
     changed))
 
 (defun slothbar--reconcile-bars ()
@@ -1072,62 +1088,68 @@ changes.  Recreate only the BACKEND surface/modules that actually changed."
     (unwind-protect
         (when slothbar--backend
           (let* ((backend slothbar--backend)
-                 (specs (slothbar--desired-bar-specs backend))
-                 (remaining (copy-sequence specs))
-                 (existing slothbar--bars)
-                 (kept nil)
-                 (updated nil))
-            ;; Update bars whose configured :id still exists; remove the rest.
-            (dolist (bar existing)
-              (let ((spec (cl-find (slothbar--bar-key bar)
-                                   remaining
-                                   :key #'slothbar--spec-key
-                                   :test #'equal)))
-                (if spec
-                    (progn
-                      (setq remaining (delq spec remaining))
-                      (push bar kept)
-                      (when (slothbar--update-bar backend bar spec)
-                        (setq updated t)))
-                  (slothbar--with-bar bar
-                    (dolist (m (slothbar-module-list bar))
-                      (when (slothbar-module-p m)
-                        (slothbar-module-exit m)))
-                    (ignore-errors
-                      (slothbar-backend-destroy-bar backend bar))))))
-            (setq kept (nreverse kept))
-            ;; Keep the global bar list current while creating new bars so
-            ;; module construction can see singleton modules already claimed.
-            (setq slothbar--bars kept)
-            ;; Add bars for new specs.
-            (dolist (spec remaining)
-              (let* ((config (plist-get spec :config))
-                     (index (plist-get spec :index))
-                     (output (plist-get spec :output))
-                     (id (list (or (plist-get config :id) index) output)))
-                (unless (slothbar--bar-by-id id kept)
-                  (let* ((geom (slothbar--find-display-geometry
-                                (or output slothbar-preferred-display)))
-                         (bar (slothbar--make-bar
-                               backend config index geom output spec)))
-                    (setq kept (append kept (list bar)))
-                    (setq slothbar--bars kept)
-                    (slothbar--with-bar bar
-                      (slothbar-backend-create-bar backend bar)
-                      (slothbar--construct-modules bar)
-                      (slothbar--init-modules bar)
-                      (when slothbar--enabled
-                        (slothbar-backend-show backend bar)
-                        (setf (slothbar-visible bar) t)))))))
-            (let ((changed
-                   (not (equal (mapcar #'slothbar-id existing)
-                               (mapcar #'slothbar-id kept)))))
-              (setq slothbar--bars kept
-                    slothbar--bar (car kept)
-                    slothbar--modules (and kept
-                                           (slothbar-module-list (car kept))))
-              (when (and (or changed updated) slothbar--enabled)
-                (run-at-time 0 nil #'slothbar-refresh-modules)))))
+                 (specs (condition-case err
+                            (slothbar--desired-bar-specs backend)
+                          (error
+                           (slothbar--report-bar-layout-error err)
+                           :invalid))))
+            (unless (eq specs :invalid)
+              (let* ((remaining (copy-sequence specs))
+                     (existing slothbar--bars)
+                     (kept nil)
+                     (updated nil))
+                ;; Update bars whose configured :id still exists; remove the rest.
+                (dolist (bar existing)
+                  (let ((spec (cl-find (slothbar--bar-key bar)
+                                       remaining
+                                       :key #'slothbar--spec-key
+                                       :test #'equal)))
+                    (if spec
+                        (progn
+                          (setq remaining (delq spec remaining))
+                          (push bar kept)
+                          (when (slothbar--update-bar backend bar spec)
+                            (setq updated t)))
+                      (slothbar--with-bar bar
+                        (dolist (m (slothbar-module-list bar))
+                          (when (slothbar-module-p m)
+                            (slothbar-module-exit m)))
+                        (ignore-errors
+                          (slothbar-backend-destroy-bar backend bar))))))
+                (setq kept (nreverse kept))
+                ;; Keep the global bar list current while creating new bars so
+                ;; module construction can see singleton modules already claimed.
+                (setq slothbar--bars kept)
+                ;; Add bars for new specs.
+                (dolist (spec remaining)
+                  (let* ((config (plist-get spec :config))
+                         (index (plist-get spec :index))
+                         (output (plist-get spec :output))
+                         (id (list (or (plist-get config :id) index) output)))
+                    (unless (slothbar--bar-by-id id kept)
+                      (let* ((geom (slothbar--find-display-geometry
+                                    (or output slothbar-preferred-display)))
+                             (bar (slothbar--make-bar
+                                   backend config index geom output spec)))
+                        (setq kept (append kept (list bar)))
+                        (setq slothbar--bars kept)
+                        (slothbar--with-bar bar
+                          (slothbar-backend-create-bar backend bar)
+                          (slothbar--construct-modules bar)
+                          (slothbar--init-modules bar)
+                          (when slothbar--enabled
+                            (slothbar-backend-show backend bar)
+                            (setf (slothbar-visible bar) t)))))))
+                (let ((changed
+                       (not (equal (mapcar #'slothbar-id existing)
+                                   (mapcar #'slothbar-id kept)))))
+                  (setq slothbar--bars kept
+                        slothbar--bar (car kept)
+                        slothbar--modules (and kept
+                                               (slothbar-module-list
+                                                (car kept))))
+                  (when (and (or changed updated) slothbar--enabled)
+                    (run-at-time 0 nil #'slothbar-refresh-modules)))))))
       (setq slothbar--reconciling nil)
       (when slothbar--reconcile-pending
         (setq slothbar--reconcile-pending nil)
@@ -1237,7 +1259,7 @@ Do this only when OPER eq \='set, WHERE is nil, and slothbar is running."
                           slothbar-preferred-display))
              (geom (slothbar--find-display-geometry display))
              (height (or (plist-get config :height)
-                         (slothbar-pixel-height bar)))
+                         slothbar-height))
              (layout-placed (slothbar-layout-placed bar))
              (width (if layout-placed
                         (slothbar-pixel-width bar)
